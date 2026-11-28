@@ -495,7 +495,7 @@ export default {
       if (path.endsWith('/product/translate'))  return await handleProductTranslate(body, env, allowOrigin);
       if (path.endsWith('/product/invoice'))    return await handleProductInvoice(body, env, allowOrigin);
       if (path.endsWith('/product/count'))      return await handleProductCount(body, env, allowOrigin);
-      if (path.endsWith('/cost/list'))          return await handleCostList(env, allowOrigin);
+      if (path.endsWith('/cost/list'))          return await handleCostList(env, allowOrigin, session);
       if (path.endsWith('/cost/set'))           return await handleCostSet(body, env, allowOrigin, session);
       if (path.endsWith('/stock/list'))       return await handleStockList(env, allowOrigin);
       if (path.endsWith('/stock/set'))        return await handleStockSet(body, env, allowOrigin, session);
@@ -2462,8 +2462,15 @@ function costsPublic(d) {
   const margin = Number(d.margin);
   return { costs, margin: margin >= 1 && margin <= 20 ? margin : MARGIN_DEFAULT };
 }
-// POST /cost/list (sesión) → { ok, costs: { id: { cost, currency } }, margin }
-async function handleCostList(env, origin) {
+// Wave 3: el costo y el margen solo los ve Robin (las 2 cuentas son iguales en todo lo demás).
+// /cost/list responde 403 a cualquier otra cuenta; /cost/set le sigue dejando guardar costos
+// (ingreso por lote, factura) pero sin devolverle la lista. El panel ya trataba un fallo de
+// /cost/list como "sin costos", así que un panel viejo con este Worker no se rompe.
+const COSTS_VIEWERS = new Set(['robin.gonzalez']);
+function canSeeCosts(session) { return !!session && COSTS_VIEWERS.has(session.user); }
+// POST /cost/list (sesión, solo Robin) → { ok, costs: { id: { cost, currency } }, margin }
+async function handleCostList(env, origin, session) {
+  if (!canSeeCosts(session)) return err('Los costos y el margen solo los ve Robin.', 403, origin);
   if (!env.CACUSA_KV) return err('KV no configurado en el Worker', 500, origin);
   return ok({ ok: true, ...costsPublic(await costsRead(env)) }, origin);
 }
@@ -2502,7 +2509,8 @@ async function handleCostSet(body, env, origin, session) {
   try { await env.CACUSA_KV.put(COSTS_KEY, txt); }
   catch (e) { await new Promise((r) => setTimeout(r, 1100)); await env.CACUSA_KV.put(COSTS_KEY, txt); } // 1 escritura/s por llave
   console.log('cost/set', clean.length, hasMargin ? 'margen ' + margin : '', 'por', session.user);
-  return ok({ ok: true, ...costsPublic(d) }, origin);
+  const pub = costsPublic(d);
+  return ok({ ok: true, ...(canSeeCosts(session) ? pub : { margin: pub.margin }) }, origin);
 }
 
 async function handleIdentifyRefAdd(body, env, origin) {
