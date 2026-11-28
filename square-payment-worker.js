@@ -10,6 +10,11 @@
  *   ORDER_INGEST_KEY             — secret compartido con cacusa-admin: le prueba a ese Worker
  *                                   que este pedido viene de un pago YA confirmado por Square,
  *                                   no de una petición del navegador del cliente.
+ *   SQUARE_APP_ID                — (wave 3, variable de TEXTO, valor público) Application ID de
+ *                                   Square Developer → tu app → Credentials (Production,
+ *                                   empieza con "sq0idp-"). Solo lo usa GET /pub/pay-config.
+ *                                   Sin esta variable, Apple Pay/Google Pay/Afterpay dentro
+ *                                   del checkout quedan apagados aunque el flag esté en true.
  *
  * KV Namespace (Bindings) — el mismo CACUSA_KV que usa cacusa-admin:
  *   CACUSA_KV — guarda el pedido pendiente mientras el cliente paga, y las tarjetas
@@ -21,6 +26,13 @@
  *                          Este es el ÚNICO lugar que crea el pedido "de verdad" en el admin,
  *                          quema el cupón y redime la tarjeta de regalo — el regreso del
  *                          navegador a ?paid=1 ya NO hace nada de eso, solo muestra un mensaje.
+ *                          (Wave 3: /pay/token también registra, con el mismo paso
+ *                          finalizePaidOrder(); el webhook no duplica nada.)
+ *   GET  /pub/pay-config → (wave 3) appId/locationId públicos para el SDK, o {enabled:false}
+ *   POST /quote          → (wave 3) total autoritativo + líneas para Apple Pay/Google Pay/Afterpay
+ *   POST /pay/token      → (wave 3) cobra el token del SDK con CreatePayment y crea el pedido
+ *                          Las 3 rutas: Origin exacto, rate-limit por IP en la DO, y apagadas
+ *                          salvo config.payments.inlineWallets === true en data/products.json.
  *
  * Por qué existe este cambio:
  *   Antes, Square redirigía siempre a la misma URL fija (?paid=1) sin importar si el pago
@@ -209,7 +221,11 @@ async function fetchCatalog() {
   const products = Array.isArray(data) ? data : (data.products || []);
   const shipping  = data.config?.shipping || { freeThreshold: 90, cost: 10 };
   const combos    = Array.isArray(data.combos) ? data.combos : [];
-  return { products, shipping, combos };
+  // Wave 3: config.payments.inlineWallets (Apple Pay / Google Pay / Afterpay dentro del
+  // checkout). Vive en el mismo catálogo para que el mismo interruptor apague la tienda Y
+  // las rutas /quote y /pay/token de este Worker.
+  const payments  = (data.config && typeof data.config.payments === 'object' && data.config.payments) || {};
+  return { products, shipping, combos, payments };
 }
 
 // data/products.json solo trae el precio base — el recargo del 4% (que la tienda le resta
@@ -590,6 +606,39 @@ function paymentRefundCents(payment) {
   return Number.isFinite(n) && n > 0 ? Math.round(n) : 0;
 }
 
+// ── Registrar un pago YA confirmado (webhook y /pay/token comparten este paso) ──
+// Wave 3: extraído tal cual de handleWebhook() para que el cobro dentro del checkout
+// (/pay/token) y el webhook de Square sigan EXACTAMENTE el mismo camino: si los dos
+// llegan a la vez para el mismo pago, el pedido lleva idempotencyKey: referenceId (la
+// DO OrderIdempotency de cacusa-admin devuelve el mismo id), el cupón se quema con
+// dedupe por orderId y gcCommit es idempotente. Lanza si algo falla: el webhook responde
+// 500 (Square reintenta) y /pay/token deja el registro sin `processed` para el webhook.
+async function finalizePaidOrder(env, kvKey, pending, referenceId) {
+  // El pedido se reenvía una sola vez (orderForwarded evita duplicarlo si Square reintenta
+  // el webhook porque el paso del cupón/tarjeta de regalo falló después). Esos dos pasos sí
+  // se reintentan hasta que funcionen — nunca deben quedar "olvidados" en silencio.
+  if (!pending.orderForwarded) {
+    // Auditoría externa (22 sep, S08d): persistir el id real devuelto por admin en
+    // `pending.adminOrderId` — así, si esta rama nunca vuelve a correr (orderForwarded
+    // ya en true en un reintento posterior) pero SÍ hace falta reintentar el burn del
+    // cupón, `burnCouponViaAdmin()` de abajo sigue teniendo el orderId correcto.
+    pending.adminOrderId = await forwardOrderToAdmin(pending.order, env);
+    pending.orderForwarded = true;
+    await env.CACUSA_KV.put(kvKey, JSON.stringify(pending), { expirationTtl: PENDING_TTL_SECONDS });
+  }
+  if (pending.coupon) await burnCouponViaAdmin(pending.coupon.code, pending.coupon.phone, pending.coupon.email, env, pending.adminOrderId);
+  if (pending.giftCard && !pending.gcSettled) {
+    await gcCommitOrRecover(env, pending, referenceId);
+    pending.gcSettled = true;
+    await env.CACUSA_KV.put(kvKey, JSON.stringify(pending), { expirationTtl: PENDING_TTL_SECONDS });
+  }
+
+  pending.processed = true;
+  await env.CACUSA_KV.put(kvKey, JSON.stringify(pending), { expirationTtl: PENDING_TTL_SECONDS });
+  await env.CACUSA_KV.put(`sqproc:${referenceId}`, pending.adminOrderId != null ? String(pending.adminOrderId) : '1', { expirationTtl: SQPROC_TTL_SECONDS });
+  return pending;
+}
+
 // ── Webhook: Square confirma que el pago se completó ─────────────────────────
 async function handleWebhook(request, env) {
   const rawBody = await request.text();
@@ -605,7 +654,12 @@ async function handleWebhook(request, env) {
   if (event.type !== 'payment.updated') return new Response('OK', { status: 200 });
 
   const payment = event.data?.object?.payment;
-  if (!payment || !payment.order_id) {
+  // Wave 3: los pagos de Apple Pay / Google Pay / Afterpay dentro del checkout (/pay/token)
+  // se crean con CreatePayment, que lleva el reference_id en el PAGO (no en una orden de
+  // Payment Link). Se acepta un pago sin order_id solo si trae un reference_id nuestro.
+  const payRef = payment && typeof payment.reference_id === 'string' && /^[0-9a-f]{32}$/.test(payment.reference_id)
+    ? payment.reference_id : '';
+  if (!payment || (!payment.order_id && !payRef)) {
     return new Response('OK', { status: 200 });
   }
 
@@ -624,8 +678,8 @@ async function handleWebhook(request, env) {
     // posterior terminaba en un commit imposible (409) → webhook en 500 para siempre.
     if (payment.status === 'CANCELED') {
       try {
-        const squareOrder = await fetchSquareOrder(payment.order_id, env.SQUARE_ACCESS_TOKEN);
-        const referenceId = squareOrder?.reference_id;
+        const squareOrder = payment.order_id ? await fetchSquareOrder(payment.order_id, env.SQUARE_ACCESS_TOKEN) : null;
+        const referenceId = squareOrder?.reference_id || payRef;
         if (referenceId) {
           const raw = await env.CACUSA_KV.get(`pending_order:${referenceId}`);
           if (raw) {
@@ -641,8 +695,10 @@ async function handleWebhook(request, env) {
   }
 
   try {
-    const squareOrder = await fetchSquareOrder(payment.order_id, env.SQUARE_ACCESS_TOKEN);
-    const referenceId = squareOrder?.reference_id;
+    const squareOrder = payment.order_id ? await fetchSquareOrder(payment.order_id, env.SQUARE_ACCESS_TOKEN) : null;
+    // Orden del Payment Link primero (flujo de siempre); si no, el reference_id del pago
+    // (CreatePayment de /pay/token — Square puede crear una orden automática sin el nuestro).
+    const referenceId = squareOrder?.reference_id || payRef;
     if (!referenceId) {
       console.warn('payment.updated sin reference_id recuperable, order_id:', payment.order_id);
       return new Response('OK', { status: 200 });
@@ -702,7 +758,7 @@ async function handleWebhook(request, env) {
     const expectedCents = Math.round((Number(pending.order?.total) || 0) * 100);
     const paidCents = payment.amount_money?.amount;
     const paidCurrency = payment.amount_money?.currency;
-    const orderLocationId = squareOrder.location_id;
+    const orderLocationId = squareOrder ? squareOrder.location_id : payment.location_id;
     if (paidCents !== expectedCents || paidCurrency !== 'USD' || orderLocationId !== env.SQUARE_LOCATION_ID) {
       // No es algo que un reintento del mismo webhook vaya a "arreglar solo" —
       // responder 200 evita que Square lo siga reintentando para siempre, pero
@@ -726,29 +782,7 @@ async function handleWebhook(request, env) {
       return new Response('OK', { status: 200 });
     }
 
-    // El pedido se reenvía una sola vez (orderForwarded evita duplicarlo si Square reintenta
-    // el webhook porque el paso del cupón/tarjeta de regalo falló después). Esos dos pasos sí
-    // se reintentan hasta que funcionen — nunca deben quedar "olvidados" en silencio.
-    if (!pending.orderForwarded) {
-      // Auditoría externa (22 sep, S08d): persistir el id real devuelto por admin en
-      // `pending.adminOrderId` — así, si esta rama nunca vuelve a correr (orderForwarded
-      // ya en true en un reintento posterior) pero SÍ hace falta reintentar el burn del
-      // cupón, `burnCouponViaAdmin()` de abajo sigue teniendo el orderId correcto.
-      pending.adminOrderId = await forwardOrderToAdmin(pending.order, env);
-      pending.orderForwarded = true;
-      await env.CACUSA_KV.put(kvKey, JSON.stringify(pending), { expirationTtl: PENDING_TTL_SECONDS });
-    }
-    if (pending.coupon) await burnCouponViaAdmin(pending.coupon.code, pending.coupon.phone, pending.coupon.email, env, pending.adminOrderId);
-    if (pending.giftCard && !pending.gcSettled) {
-      await gcCommitOrRecover(env, pending, referenceId);
-      pending.gcSettled = true;
-      await env.CACUSA_KV.put(kvKey, JSON.stringify(pending), { expirationTtl: PENDING_TTL_SECONDS });
-    }
-
-    pending.processed = true;
-    await env.CACUSA_KV.put(kvKey, JSON.stringify(pending), { expirationTtl: PENDING_TTL_SECONDS });
-    await env.CACUSA_KV.put(`sqproc:${referenceId}`, pending.adminOrderId != null ? String(pending.adminOrderId) : '1', { expirationTtl: SQPROC_TTL_SECONDS });
-
+    await finalizePaidOrder(env, kvKey, pending, referenceId);
     return new Response('OK', { status: 200 });
   } catch (e) {
     console.error('Webhook handling error:', e.message);
@@ -793,49 +827,56 @@ async function rateLimit(env, name, key, max, windowSec) {
   }
 }
 
-async function handleCreatePaymentLink(body, env, allowed) {
-  const { items } = body;
-  const customer = capCustomer(body.customer);
+// ── Precio del carrito (fuente única) ────────────────────────────────────────
+// Wave 3: antes todo esto vivía dentro de handleCreatePaymentLink(). Se extrajo SIN cambiar
+// el cálculo para que el link de pago, /quote (Apple Pay / Google Pay / Afterpay) y
+// /pay/token cobren exactamente lo mismo: precio con recargo del 4% (si aplica, nunca
+// sobre una promo), envío gratis desde el umbral, cupón freeship, IVA 15% Ecuador o sales
+// tax por estado/ZIP sobre productos + envío. Devuelve { error, status } o el contexto.
+async function priceCart(body, env) {
+  const items = body && body.items;
+  const customer = capCustomer(body && body.customer);
   const isEcuador = (customer?.country || '') === 'EC';
 
   if (!items || !Array.isArray(items) || items.length === 0) {
-    return jsonError('El carrito está vacío', 400, allowed);
+    return { error: 'El carrito está vacío', status: 400 };
   }
   if (items.length > 50) {
-    return jsonError('El carrito tiene demasiados productos', 400, allowed);
+    return { error: 'El carrito tiene demasiados productos', status: 400 };
   }
   // Auditoría (20 sep, F14): antes se podía generar un Payment Link con `customer`
   // vacío/sin país — sin ningún dato para calcular impuesto de forma coherente ni
   // para coordinar la entrega. `state`/`zip` solo hacen falta fuera de Ecuador (son
   // los que calculan el sales tax real, ver getTaxRate más abajo).
   if (!customer?.country) {
-    return jsonError('Falta el país del cliente', 400, allowed);
+    return { error: 'Falta el país del cliente', status: 400 };
   }
   if (!isEcuador && (!customer?.state || !customer?.zip)) {
-    return jsonError('Falta el estado/ZIP del cliente', 400, allowed);
+    return { error: 'Falta el estado/ZIP del cliente', status: 400 };
   }
   if (!env.SQUARE_ACCESS_TOKEN || !env.SQUARE_LOCATION_ID) {
-    return jsonError('Worker no configurado — faltan credenciales Square', 500, allowed);
+    return { error: 'Worker no configurado — faltan credenciales Square', status: 500 };
   }
   // Auditoría de integridad (19 sep, F05): antes se podía generar un link de pago real
   // sin ningún binding de KV — el pago quedaba sin ningún pending_order donde aterrizar
   // después, así que el webhook nunca podría completar el pedido. Ahora se exige el
   // binding ANTES de llamar a Square, con el mismo criterio que ya tiene el webhook.
   if (!env.CACUSA_KV) {
-    return jsonError('Worker no configurado — falta el binding de KV', 500, allowed);
+    return { error: 'Worker no configurado — falta el binding de KV', status: 500 };
   }
 
   // ── Server-side price validation ────────────────────────────────────────
-  let validatedItems, serverShipping;
+  let validatedItems, serverShipping, payments = {};
   try {
-    const [{ products, shipping, combos }, surcharges] = await Promise.all([
+    const [catalog, surcharges] = await Promise.all([
       fetchCatalog(),
       fetchSurcharges(env),
     ]);
-    ({ validatedItems, serverShipping } = validateItems(items, products, combos, shipping, surcharges, customer?.idioma));
+    payments = catalog.payments || {};
+    ({ validatedItems, serverShipping } = validateItems(items, catalog.products, catalog.combos, catalog.shipping, surcharges, customer?.idioma));
   } catch (e) {
     console.error('Catalog/validation error:', e.message);
-    return jsonError('No se pudo validar el carrito: ' + e.message, 400, allowed);
+    return { error: 'No se pudo validar el carrito: ' + e.message, status: 400 };
   }
 
   // ── Build Square line items (using server-validated prices) ──
@@ -858,6 +899,7 @@ async function handleCreatePaymentLink(body, env, allowed) {
   // cosas y no hay forma de separarlas después.
   const itemsCents = lineItems.reduce((s, i) => s + i.base_price_money.amount, 0);
   let taxCents = 0;
+  let taxLabel = '';
 
   // ── Cupón de envío gratis (beneficio de Cacusa Lovers) ────────────────
   // Va ANTES de armar la línea de envío. El envío se recalcula siempre en el servidor
@@ -888,8 +930,9 @@ async function handleCreatePaymentLink(body, env, allowed) {
   if (isEcuador) {
     const baseCents = lineItems.reduce((s, i) => s + i.base_price_money.amount, 0);
     taxCents = Math.round(baseCents * 0.15);
+    taxLabel = 'IVA Ecuador (15%)';
     lineItems.push({
-      name: 'IVA Ecuador (15%)',
+      name: taxLabel,
       quantity: '1',
       base_price_money: { amount: taxCents, currency: 'USD' }
     });
@@ -903,20 +946,142 @@ async function handleCreatePaymentLink(body, env, allowed) {
       const baseCents = lineItems.reduce((s, i) => s + i.base_price_money.amount, 0);
       const pct = (rate * 100).toFixed(2).replace(/\.?0+$/, '');
       taxCents = Math.round(baseCents * rate);
+      taxLabel = `Sales Tax ${st} (${pct}%)`;
       lineItems.push({
-        name: `Sales Tax ${st} (${pct}%)`,
+        name: taxLabel,
         quantity: '1',
         base_price_money: { amount: taxCents, currency: 'USD' }
       });
     }
   }
 
+  const grossCents = lineItems.reduce((s, i) => s + i.base_price_money.amount, 0);
+  const gcCode = (body.giftCardCode || '').toString().trim().toUpperCase();
+  const cpCode = (body.couponCode || '').toString().trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '');
+  return {
+    customer, isEcuador, validatedItems, serverShipping, lineItems,
+    itemsCents, taxCents, taxLabel, grossCents, gcCode, cpCode, payments,
+  };
+}
+
+// ── Cupón de descuento (solo descuento en Square — el burn real ocurre al confirmar) ──
+async function couponDiscountCents(env, ctx, gcDiscountCents) {
+  if (!ctx.cpCode) return 0;
+  const totalAfterGc = ctx.grossCents - gcDiscountCents;
+  if (!(totalAfterGc > 0)) return 0;
+  return await couponPeekCents(env, ctx.cpCode, totalAfterGc, ctx.customer?.email, ctx.customer?.phone);
+}
+
+// Número de pedido — mismo formato que generateOrderNum() en la tienda, para que se vea
+// igual que los pedidos por WhatsApp/Zelle en el admin (ej. CA-260906-1234).
+function newOrderNum() {
+  return 'CA-' + new Date().toISOString().slice(2, 10).replace(/-/g, '') + '-'
+    + String(1000 + Math.floor(Math.random() * 9000));
+}
+
+// Registro pendiente (`pending_order:<referenceId>`) — misma forma para el link de pago y
+// para /pay/token, así finalizePaidOrder()/el webhook lo procesan igual.
+function buildPendingOrder(ctx, o) {
+  const customer = ctx.customer;
+  // Igual que hace la tienda para WhatsApp/Zelle: las notas del cliente + qué cupón/tarjeta de
+  // regalo se usó van al campo `notas` del pedido, que es lo que el admin muestra en la tarjeta.
+  const orderNotesParts = [
+    o.methodNote || '',
+    customer?.notes || '',
+    o.gcDiscountCents > 0 ? `GC:${ctx.gcCode}(-$${(o.gcDiscountCents / 100).toFixed(2)})` : '',
+    o.cpDiscountCents > 0 ? `CP:${ctx.cpCode}(-$${(o.cpDiscountCents / 100).toFixed(2)})` : '',
+  ].filter(Boolean);
+  return {
+    order: {
+      numero: o.orderNum,
+      cliente: {
+        nombre:    customer?.name || '',
+        apellido:  customer?.lastname || '',
+        telefono:  customer?.phone || '',
+        email:     customer?.email || '',
+        direccion: customer?.address || '',
+        // Auditoría (20 sep, F10): faltaba por completo — el admin nunca veía el
+        // apartamento/unidad de un pedido pagado con tarjeta.
+        apto:      customer?.apto || '',
+        ciudad:    customer?.city || '',
+        estado:    customer?.state || '',
+        zip:       customer?.zip || '',
+        pais:      customer?.country || '',
+        // Nuevo (22 sep) — en qué idioma compró (tienda ES o EN), para que los correos
+        // transaccionales de admin-worker.js salgan en el idioma correcto.
+        idioma:    customer?.idioma === 'en' ? 'en' : 'es',
+        notas:     customer?.notes || '',
+      },
+      productos: ctx.validatedItems.map(i => ({
+        id: i.id, name: i.name, price: i.price,
+        personalization: i.personalization || undefined,
+      })),
+      // Auditoría (20 sep, F10): antes solo se mandaba `total` — el admin quedaba con
+      // subtotal/envío/impuesto en 0 para TODO pedido pagado con tarjeta.
+      subtotal: +(ctx.itemsCents / 100).toFixed(2),
+      envio:    +(ctx.serverShipping || 0).toFixed(2),
+      impuesto: +(ctx.taxCents / 100).toFixed(2),
+      total: +(o.netCents / 100).toFixed(2),
+      // 'Tarjeta' + camino trusted (ORDER_INGEST_KEY) = pagoEstado 'recibido' en cacusa-admin.
+      pago:  'Tarjeta',
+      estado: 'Nuevo',
+      notas: orderNotesParts.join(' | ').slice(0, 500) || undefined,
+      // Auditoría (20 sep, F12): antes nunca se mandaba para pedidos de Square — el
+      // admin no tenía forma de saber qué cupón se usó, y /coupon/burn (público)
+      // rechaza cualquier pedido sin cuponAplicado === code.
+      cuponAplicado: ctx.cpCode || undefined,
+      // Cierra la carrera real documentada en la ronda anterior (22 sep): el guard
+      // `orderForwarded` (chequear-y-luego-escribir, no atómico) puede dejar pasar 2
+      // entregas casi simultáneas del mismo webhook de Square (o, desde wave 3, el
+      // webhook y /pay/token a la vez), y las 2 terminan llamando forwardOrderToAdmin()
+      // con este MISMO objeto. `referenceId` es determinístico por pago (mismo valor que
+      // `idempotency_key` de Square) — admin-worker.js (OrderIdempotency + idem:<key>)
+      // devuelve el mismo pedido en vez de crear uno nuevo.
+      idempotencyKey: o.referenceId,
+    },
+    giftCard: o.gcDiscountCents > 0 ? { code: ctx.gcCode, amountCents: o.gcDiscountCents, reservationRef: o.gcReservationRef } : null,
+    // Auditoría (20 sep, F12): antes solo se guardaba si el descuento era > 0 en dinero —
+    // un cupón `freeship` (descuento $0 por diseño, ver couponPeekCents) nunca se
+    // quemaba/registraba uso por este camino. Ahora depende de si HAY un código de
+    // cupón, no de cuánto descontó.
+    coupon:   ctx.cpCode ? { code: ctx.cpCode, amountCents: o.cpDiscountCents, phone: customer?.phone || '', email: customer?.email || '' } : null,
+    createdAt: new Date().toISOString(),
+    processed: false,
+  };
+}
+
+// Escribe el registro pendiente sin pisar uno ya procesado (F07, ver comentario abajo).
+// Devuelve el registro existente si ya estaba procesado (y no escribe nada), o null.
+async function putPendingUnlessProcessed(env, referenceId, pendingOrder) {
+  // Auditoría de integridad (19 sep, F07): volver a generar el mismo checkout con una
+  // dirección distinta pisaba en silencio el registro anterior — incluido uno que ya
+  // estuviera `processed: true` (pago YA confirmado), reseteándolo a `processed: false`.
+  // Ahora, si ya existe un registro procesado bajo esta key, no se pisa.
+  const existingPendingRaw = await env.CACUSA_KV.get(`pending_order:${referenceId}`);
+  let existingPending = null;
+  if (existingPendingRaw) { try { existingPending = JSON.parse(existingPendingRaw); } catch (_) {} }
+  if (!existingPending || !existingPending.processed) {
+    await env.CACUSA_KV.put(`pending_order:${referenceId}`, JSON.stringify(pendingOrder), { expirationTtl: PENDING_TTL_SECONDS });
+    return null;
+  }
+  return existingPending;
+}
+
+async function sha256Hex(s) {
+  const h = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s));
+  return Array.from(new Uint8Array(h)).map(b => b.toString(16).padStart(2, '0')).join('');
+}
+
+async function handleCreatePaymentLink(body, env, allowed) {
+  const ctx = await priceCart(body, env);
+  if (ctx.error) return jsonError(ctx.error, ctx.status, allowed);
+  const { customer, validatedItems, lineItems, gcCode, cpCode } = ctx;
+
   // ── Gift card ──────────────────────────────────────────────────────────────
   let gcDiscountCents = 0;
   let gcReservationRef = null;
-  const gcCode = (body.giftCardCode || '').toString().trim().toUpperCase();
   if (gcCode) {
-    const totalCents = lineItems.reduce((s, i) => s + i.base_price_money.amount, 0);
+    const totalCents = ctx.grossCents;
     const balCents   = await gcPeekCents(env, gcCode);
     if (balCents > 0) {
       if (balCents >= totalCents) {
@@ -942,12 +1107,7 @@ async function handleCreatePaymentLink(body, env, allowed) {
   }
 
   // ── Cupón de descuento (solo descuento en Square — el burn real ocurre en el webhook) ──
-  let cpDiscountCents = 0;
-  const cpCode = (body.couponCode || '').toString().trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '');
-  if (cpCode) {
-    const totalAfterGc = lineItems.reduce((s, i) => s + i.base_price_money.amount, 0) - gcDiscountCents;
-    if (totalAfterGc > 0) cpDiscountCents = await couponPeekCents(env, cpCode, totalAfterGc, customer?.email, customer?.phone);
-  }
+  const cpDiscountCents = await couponDiscountCents(env, ctx, gcDiscountCents);
 
   // ── Build customer note ────────────────────────────────────────────────
   const parts = [];
@@ -973,8 +1133,7 @@ async function handleCreatePaymentLink(body, env, allowed) {
   });
 
   // ── Guardar el pedido pendiente en KV — el webhook lo usa cuando Square confirme el pago ──
-  const grossCents = lineItems.reduce((s, i) => s + i.base_price_money.amount, 0);
-  const netCents    = Math.max(0, grossCents - gcDiscountCents - cpDiscountCents);
+  const netCents    = Math.max(0, ctx.grossCents - gcDiscountCents - cpDiscountCents);
 
   // ── reference_id propio — así el webhook puede encontrar este pedido después ──
   // Derivado (no aleatorio) del contenido real del carrito + cliente + el total ya con
@@ -992,95 +1151,16 @@ async function handleCreatePaymentLink(body, env, allowed) {
     netCents,
     bucket: dedupBucket,
   });
-  const dedupHash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(dedupInput));
-  const referenceId = Array.from(new Uint8Array(dedupHash)).map(b => b.toString(16).padStart(2, '0')).join('').slice(0, 32);
-  // Mismo formato que generateOrderNum() en la tienda, para que se vea igual que los pedidos
-  // por WhatsApp/Zelle en el admin (ej. CA-260906-1234).
-  const orderNum = 'CA-' + new Date().toISOString().slice(2, 10).replace(/-/g, '') + '-'
-    + String(1000 + Math.floor(Math.random() * 9000));
-  // Igual que hace la tienda para WhatsApp/Zelle: las notas del cliente + qué cupón/tarjeta de
-  // regalo se usó van al campo `notas` del pedido, que es lo que el admin muestra en la tarjeta.
-  const orderNotesParts = [
-    customer?.notes || '',
-    gcDiscountCents > 0 ? `GC:${gcCode}(-$${(gcDiscountCents / 100).toFixed(2)})` : '',
-    cpDiscountCents > 0 ? `CP:${cpCode}(-$${(cpDiscountCents / 100).toFixed(2)})` : '',
-  ].filter(Boolean);
-  const pendingOrder = {
-    order: {
-      numero: orderNum,
-      cliente: {
-        nombre:    customer?.name || '',
-        apellido:  customer?.lastname || '',
-        telefono:  customer?.phone || '',
-        email:     customer?.email || '',
-        direccion: customer?.address || '',
-        // Auditoría (20 sep, F10): faltaba por completo — el admin nunca veía el
-        // apartamento/unidad de un pedido pagado con tarjeta.
-        apto:      customer?.apto || '',
-        ciudad:    customer?.city || '',
-        estado:    customer?.state || '',
-        zip:       customer?.zip || '',
-        pais:      customer?.country || '',
-        // Nuevo (22 sep) — en qué idioma compró (tienda ES o EN), para que los correos
-        // transaccionales de admin-worker.js salgan en el idioma correcto.
-        idioma:    customer?.idioma === 'en' ? 'en' : 'es',
-        notas:     customer?.notes || '',
-      },
-      productos: validatedItems.map(i => ({
-        id: i.id, name: i.name, price: i.price,
-        personalization: i.personalization || undefined,
-      })),
-      // Auditoría (20 sep, F10): antes solo se mandaba `total` — el admin quedaba con
-      // subtotal/envío/impuesto en 0 para TODO pedido pagado con tarjeta.
-      subtotal: +(itemsCents / 100).toFixed(2),
-      envio:    +(serverShipping || 0).toFixed(2),
-      impuesto: +(taxCents / 100).toFixed(2),
-      total: +(netCents / 100).toFixed(2),
-      pago:  'Tarjeta',
-      estado: 'Nuevo',
-      notas: orderNotesParts.join(' | ') || undefined,
-      // Auditoría (20 sep, F12): antes nunca se mandaba para pedidos de Square — el
-      // admin no tenía forma de saber qué cupón se usó, y /coupon/burn (público)
-      // rechaza cualquier pedido sin cuponAplicado === code.
-      cuponAplicado: cpCode || undefined,
-      // Cierra la carrera real documentada en la ronda anterior (22 sep): el guard
-      // `orderForwarded` de abajo (chequear-y-luego-escribir, no atómico) puede dejar
-      // pasar 2 entregas casi simultáneas del mismo webhook de Square, y las 2
-      // terminan llamando forwardOrderToAdmin() con este MISMO objeto (mismo
-      // `pending.order` leído de KV antes de que ninguna escriba). Antes, sin este
-      // campo, admin-worker.js no tenía forma de reconocer el reintento — creaba 2
-      // pedidos reales (y, desde el 22 sep, 2 correos de confirmación al mismo
-      // cliente). `referenceId` ya es determinístico por pago (mismo valor que
-      // `idempotency_key` de Square más abajo) — reusarlo acá activa el mecanismo de
-      // deduplicación que `handleOrder()` YA tiene (idem:<key> + huella del
-      // contenido): la segunda llamada devuelve el mismo pedido en vez de crear uno
-      // nuevo, sin necesitar ningún cambio de arquitectura (Durable Object) para esto.
-      idempotencyKey: referenceId,
-    },
-    giftCard: gcDiscountCents > 0 ? { code: gcCode, amountCents: gcDiscountCents, reservationRef: gcReservationRef } : null,
-    // Auditoría (20 sep, F12): antes solo se guardaba si el descuento era > 0 en dinero —
-    // un cupón `freeship` (descuento $0 por diseño, ver couponPeekCents) nunca se
-    // quemaba/registraba uso por este camino. Ahora depende de si HAY un código de
-    // cupón, no de cuánto descontó.
-    coupon:   cpCode ? { code: cpCode, amountCents: cpDiscountCents, phone: customer?.phone || '', email: customer?.email || '' } : null,
-    createdAt: new Date().toISOString(),
-    processed: false,
-  };
-  // Auditoría de integridad (19 sep, F07): la key se deriva de un hash de contenido +
-  // una ventana de 5 min (dedupBucket, ver más arriba) — no incluye la dirección de
-  // envío. Volver a generar el mismo checkout (mismo carrito/email/teléfono/total)
-  // DENTRO de esa ventana, pero con una dirección distinta, pisaba en silencio el
-  // registro anterior — incluido uno que ya estuviera `processed: true` (pago YA
-  // confirmado), reseteándolo a `processed: false`. Ahora, si ya existe un registro
-  // procesado bajo esta key, no se pisa — Square igual maneja la idempotencia real
-  // (mismo idempotency_key = referenceId), así que la llamada de abajo sigue normal,
-  // solo sin tocar el registro local ya confirmado.
-  const existingPendingRaw = await env.CACUSA_KV.get(`pending_order:${referenceId}`);
-  let existingPending = null;
-  if (existingPendingRaw) { try { existingPending = JSON.parse(existingPendingRaw); } catch (_) {} }
-  if (!existingPending || !existingPending.processed) {
-    await env.CACUSA_KV.put(`pending_order:${referenceId}`, JSON.stringify(pendingOrder), { expirationTtl: PENDING_TTL_SECONDS });
-  } else if (gcReservationRef) {
+  const referenceId = (await sha256Hex(dedupInput)).slice(0, 32);
+  const pendingOrder = buildPendingOrder(ctx, {
+    orderNum: newOrderNum(), referenceId, netCents,
+    gcDiscountCents, gcReservationRef, cpDiscountCents,
+  });
+  // Auditoría de integridad (19 sep, F07): ver putPendingUnlessProcessed(). Square igual
+  // maneja la idempotencia real (mismo idempotency_key = referenceId), así que la llamada
+  // de abajo sigue normal, solo sin tocar el registro local ya confirmado.
+  const alreadyProcessed = await putPendingUnlessProcessed(env, referenceId, pendingOrder);
+  if (alreadyProcessed && gcReservationRef) {
     // Esta reserva nueva quedaría huérfana (el pedido ya se confirmó con otra reserva
     // anterior) — liberarla de inmediato en vez de esperar a que expire sola.
     await gcRelease(env, gcCode, gcReservationRef).catch(e => console.error('gcRelease falló:', e.message));
@@ -1146,6 +1226,334 @@ async function handleCreatePaymentLink(body, env, allowed) {
   });
 }
 
+// ── Wave 3: Apple Pay / Google Pay / Afterpay dentro del checkout ─────────────
+// Apagado por defecto: solo funciona con config.payments.inlineWallets === true en
+// data/products.json Y con SQUARE_APP_ID configurado. Sin eso, /pub/pay-config responde
+// {enabled:false} y /quote y /pay/token se niegan (403) — la tienda sigue con el link de
+// pago de siempre.
+//
+// Flujo: la tienda pide /quote (total autoritativo calculado con priceCart(), el mismo que
+// usa el link de pago) → arma el paymentRequest del SDK con ESE total → el SDK devuelve un
+// token → /pay/token recalcula, compara con lo cotizado, reserva la tarjeta de regalo si
+// hay, guarda el mismo pending_order que el link de pago y llama a CreatePayment con
+// idempotency_key = reference_id. Si Square lo cobra, finalizePaidOrder() (el mismo paso
+// del webhook) crea el pedido en cacusa-admin. El webhook payment.updated de este pago
+// encuentra el registro ya `processed` (marcador sqproc) y no duplica nada; si /pay/token
+// se cayó a mitad de camino, el webhook termina el trabajo con el mismo registro.
+//
+// Nunca se loguea el token (sourceId), el verificationToken ni datos de la tarjeta.
+const SQUARE_PAYMENTS_API = 'https://connect.squareup.com/v2/payments';
+const WALLET_METHOD_LABEL = { apple_pay: 'Apple Pay', google_pay: 'Google Pay', afterpay: 'Afterpay' };
+// Límites de Afterpay en EE.UU. (USD). Configurables en config.payments.afterpayMin/Max
+// (dólares) por si Square cambia el rango de la cuenta; el SDK igual se niega a mostrar el
+// botón fuera del rango real de la cuenta.
+const AFTERPAY_DEFAULT_MIN_CENTS = 100;
+const AFTERPAY_DEFAULT_MAX_CENTS = 200000;
+// Códigos de Square que significan "el banco/emisor rechazó el cobro" (no un error nuestro).
+const SQUARE_DECLINE_CODES = new Set([
+  'CARD_DECLINED', 'GENERIC_DECLINE', 'INSUFFICIENT_FUNDS', 'CVV_FAILURE', 'VERIFY_CVV_FAILURE',
+  'ADDRESS_VERIFICATION_FAILURE', 'VERIFY_AVS_FAILURE', 'INVALID_EXPIRATION', 'BAD_EXPIRATION',
+  'EXPIRATION_FAILURE', 'CARD_EXPIRED', 'CARD_DECLINED_CALL_ISSUER', 'CARD_DECLINED_VERIFICATION_REQUIRED',
+  'TRANSACTION_LIMIT', 'PAYMENT_LIMIT_EXCEEDED', 'INVALID_ACCOUNT', 'PAN_FAILURE', 'CARD_NOT_SUPPORTED',
+  'INVALID_CARD', 'INVALID_CARD_DATA', 'CARD_TOKEN_EXPIRED', 'CARD_TOKEN_USED', 'AMOUNT_TOO_HIGH',
+  'INVALID_PIN', 'ALLOWABLE_PIN_TRIES_EXCEEDED', 'BUYER_REFUSED_PAYMENT',
+]);
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+function walletsEnabled(payments, env) {
+  return !!(payments && payments.inlineWallets === true
+    && env.SQUARE_APP_ID && env.SQUARE_LOCATION_ID && env.SQUARE_ACCESS_TOKEN);
+}
+function afterpayLimitsCents(payments) {
+  const toCents = (v, d) => { const n = Number(v); return Number.isFinite(n) && n > 0 ? Math.round(n * 100) : d; };
+  return {
+    minCents: toCents(payments && payments.afterpayMin, AFTERPAY_DEFAULT_MIN_CENTS),
+    maxCents: toCents(payments && payments.afterpayMax, AFTERPAY_DEFAULT_MAX_CENTS),
+  };
+}
+// Afterpay: solo EE.UU., USD, dentro del rango, y apagable aparte (config.payments.afterpay === false).
+function isAfterpayEligible(ctx, netCents) {
+  const p = ctx.payments || {};
+  if (p.afterpay === false) return false;
+  if ((ctx.customer?.country || '') !== 'US') return false;
+  const { minCents, maxCents } = afterpayLimitsCents(p);
+  return netCents >= minCents && netCents <= maxCents;
+}
+
+// Origen exacto de la tienda (CORS ya lo limita en el navegador; esto lo exige también del
+// lado del servidor para las rutas nuevas, que no tienen otra autenticación).
+function originAllowed(request, allowed) {
+  return (request.headers.get('Origin') || '') === allowed;
+}
+
+function jsonOk(data, origin, status = 200) {
+  return new Response(JSON.stringify(data), {
+    status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...corsHeaders(origin) }
+  });
+}
+
+// Cotización autoritativa: priceCart() + tarjeta de regalo (espiada, como el link de pago
+// antes de reservar) + cupón. Nunca reserva ni escribe nada.
+async function quoteCart(body, env) {
+  const ctx = await priceCart(body, env);
+  if (ctx.error) return ctx;
+  let gcExpectedCents = 0;
+  if (ctx.gcCode) {
+    const balCents = await gcPeekCents(env, ctx.gcCode);
+    if (balCents > 0 && balCents >= ctx.grossCents) return { ctx, giftCardCoversTotal: true };
+    // Igual que el link de pago: se reserva el saldo completo (menor que el total).
+    gcExpectedCents = Math.max(0, balCents);
+  }
+  const cpDiscountCents = await couponDiscountCents(env, ctx, gcExpectedCents);
+  const netCents = Math.max(0, ctx.grossCents - gcExpectedCents - cpDiscountCents);
+  return { ctx, gcExpectedCents, cpDiscountCents, netCents, giftCardCoversTotal: false };
+}
+
+// GET /pub/pay-config — valores PÚBLICOS para Square.payments(appId, locationId).
+async function handlePayConfig(env, allowed) {
+  let payments = {};
+  try { payments = (await fetchCatalog()).payments || {}; } catch (_) { return jsonOk({ enabled: false }, allowed); }
+  if (!walletsEnabled(payments, env)) return jsonOk({ enabled: false }, allowed);
+  return jsonOk({ enabled: true, appId: env.SQUARE_APP_ID, locationId: env.SQUARE_LOCATION_ID }, allowed);
+}
+
+// POST /quote — total autoritativo + líneas para el paymentRequest del SDK.
+async function handleQuote(body, env, allowed) {
+  const q = await quoteCart(body, env);
+  if (q.error) return jsonError(q.error, q.status, allowed);
+  if (!walletsEnabled(q.ctx.payments, env)) return jsonError('Pago no disponible', 403, allowed);
+  if (q.giftCardCoversTotal) return jsonOk({ ok: true, giftCardCoversTotal: true }, allowed);
+  const en = q.ctx.customer?.idioma === 'en';
+  const money = c => (c / 100).toFixed(2);
+  const lines = [{ label: 'Subtotal', amount: money(q.ctx.itemsCents) }];
+  lines.push({ label: en ? 'Shipping' : 'Envío', amount: money(Math.round((q.ctx.serverShipping || 0) * 100)) });
+  if (q.ctx.taxCents > 0) lines.push({ label: q.ctx.taxLabel || (en ? 'Tax' : 'Impuesto'), amount: money(q.ctx.taxCents) });
+  const discountCents = q.gcExpectedCents + q.cpDiscountCents;
+  const ap = afterpayLimitsCents(q.ctx.payments);
+  return jsonOk({
+    ok: true,
+    currency: 'USD',
+    totalCents: q.netCents,
+    total: money(q.netCents),
+    lines,
+    discountCents,
+    discount: money(discountCents),
+    afterpay: { eligible: isAfterpayEligible(q.ctx, q.netCents), minCents: ap.minCents, maxCents: ap.maxCents },
+  }, allowed);
+}
+
+function walletSuccess(pending, allowed, extra = {}) {
+  return jsonOk({
+    ok: true,
+    orderId: pending.adminOrderId != null ? String(pending.adminOrderId) : undefined,
+    numero: pending.order?.numero,
+    total: pending.order?.total,
+    ...extra,
+  }, allowed);
+}
+
+// POST /pay/token — cobra el token del SDK y crea el pedido (idempotente).
+async function handlePayToken(body, env, allowed) {
+  const sourceId = typeof body.sourceId === 'string' ? body.sourceId : '';
+  const idemKey = typeof body.idempotencyKey === 'string' ? body.idempotencyKey : '';
+  const method = typeof body.method === 'string' ? body.method : '';
+  const verificationToken = typeof body.verificationToken === 'string' ? body.verificationToken : '';
+  const expectedTotalCents = body.expectedTotalCents;
+  if (!/^[\w:+\-.=\/]{8,2048}$/.test(sourceId)) return jsonError('Pago inválido', 400, allowed);
+  if (!/^[A-Za-z0-9-]{16,64}$/.test(idemKey)) return jsonError('Pago inválido', 400, allowed);
+  if (!WALLET_METHOD_LABEL[method]) return jsonError('Método de pago inválido', 400, allowed);
+  if (verificationToken && !/^[\w:+\-.=\/]{1,4096}$/.test(verificationToken)) return jsonError('Pago inválido', 400, allowed);
+  if (!Number.isInteger(expectedTotalCents)) return jsonError('Falta el total cotizado', 400, allowed);
+
+  const q = await quoteCart(body, env);
+  if (q.error) return jsonError(q.error, q.status, allowed);
+  const ctx = q.ctx;
+  if (!walletsEnabled(ctx.payments, env)) return jsonError('Pago no disponible', 403, allowed);
+  if (q.giftCardCoversTotal || !(q.netCents > 0)) {
+    return jsonError(ctx.customer?.idioma === 'en'
+      ? 'Your gift card covers the full total — please finish via WhatsApp'
+      : 'Tu tarjeta de regalo cubre el total — finaliza por WhatsApp', 400, allowed);
+  }
+  // El token se generó para el total que mostró la hoja de Apple Pay / Google Pay /
+  // Afterpay. Si el servidor ya no calcula lo mismo (cambió un precio, el recargo, el
+  // saldo de la tarjeta de regalo…), NUNCA se cobra otro monto: la tienda vuelve a cotizar.
+  if (expectedTotalCents !== q.netCents) {
+    return jsonOk({ ok: false, code: 'TOTAL_CHANGED', totalCents: q.netCents,
+      error: ctx.customer?.idioma === 'en' ? 'The total changed. Please review it and try again.' : 'El total cambió. Revísalo e intenta de nuevo.' }, allowed, 409);
+  }
+  if (method === 'afterpay' && !isAfterpayEligible(ctx, q.netCents)) {
+    return jsonError('Afterpay no está disponible para este pedido', 400, allowed);
+  }
+
+  const customer = ctx.customer;
+  // reference_id = idempotency_key de Square: misma clave de la tienda + mismo contenido +
+  // mismo total → mismo pago. Un doble click o un reintento tras un corte de red nunca cobra
+  // 2 veces (Square devuelve el mismo pago, o IDEMPOTENCY_KEY_REUSED con otro token).
+  const referenceId = (await sha256Hex(JSON.stringify({
+    k: idemKey,
+    items: ctx.validatedItems.map(i => [i.id, i.price, i.personalization || '']),
+    email: (customer?.email || '').toLowerCase().trim(),
+    phone: (customer?.phone || '').trim(),
+    net: q.netCents,
+  }))).slice(0, 32);
+  const kvKey = `pending_order:${referenceId}`;
+
+  let existing = null;
+  try { const raw = await env.CACUSA_KV.get(kvKey); existing = raw ? JSON.parse(raw) : null; } catch (_) { existing = null; }
+  if (existing && existing.processed) return walletSuccess(existing, allowed, { replay: true });
+
+  // Tarjeta de regalo: reserva atómica con referencia determinística (un reintento reusa la
+  // misma reserva, la DO no descuenta 2 veces).
+  let gcDiscountCents = 0, gcReservationRef = null;
+  if (q.gcExpectedCents > 0) {
+    gcReservationRef = 'inl:' + referenceId;
+    const reserved = await gcReserve(env, ctx.gcCode, q.gcExpectedCents, gcReservationRef);
+    gcDiscountCents = Math.round((Number(reserved && reserved.applied) || 0) * 100);
+    if (gcDiscountCents !== q.gcExpectedCents) {
+      await gcRelease(env, ctx.gcCode, gcReservationRef).catch(e => console.error('gcRelease falló:', e.message));
+      return jsonOk({ ok: false, code: 'TOTAL_CHANGED', error: customer?.idioma === 'en'
+        ? 'Your gift card balance changed. Please review the total and try again.'
+        : 'El saldo de tu tarjeta de regalo cambió. Revisa el total e intenta de nuevo.' }, allowed, 409);
+    }
+  }
+
+  const label = WALLET_METHOD_LABEL[method];
+  // Reintento de la misma clave (corte de red, o el pedido falló después de cobrar): se
+  // reusa el registro ya guardado — conserva orderForwarded/adminOrderId/gcSettled. El
+  // referenceId ya ata contenido + total, así que el pedido es el mismo.
+  const reuse = existing && existing.inline && existing.inline.state !== 'declined' && existing.order;
+  const pending = reuse ? existing : buildPendingOrder(ctx, {
+    orderNum: newOrderNum(),
+    referenceId, netCents: q.netCents,
+    gcDiscountCents, gcReservationRef, cpDiscountCents: q.cpDiscountCents,
+    methodNote: `Pago: ${label} (checkout)`,
+  });
+  pending.inline = { ...(pending.inline || {}), method, state: (reuse && pending.inline.state) || 'charging', at: new Date().toISOString() };
+  // Antes de cobrar: si /pay/token se corta después de que Square cobró, el webhook
+  // encuentra este registro y crea el pedido igual (mismo camino, finalizePaidOrder()).
+  await env.CACUSA_KV.put(kvKey, JSON.stringify(pending), { expirationTtl: PENDING_TTL_SECONDS });
+
+  const email = String(customer?.email || '').trim();
+  const payload = {
+    idempotency_key: referenceId,
+    source_id: sourceId,
+    amount_money: { amount: q.netCents, currency: 'USD' },
+    location_id: env.SQUARE_LOCATION_ID,
+    reference_id: referenceId,
+    autocomplete: true,
+    note: `CACUSA ${pending.order.numero} · ${label}`.slice(0, 500),
+  };
+  if (verificationToken) payload.verification_token = verificationToken;
+  if (email && email.length <= 255 && EMAIL_RE.test(email)) payload.buyer_email_address = email;
+  if (customer?.address) {
+    payload.shipping_address = {
+      address_line_1: String(customer.address).slice(0, 200),
+      address_line_2: customer.apto ? String(customer.apto).slice(0, 200) : undefined,
+      locality: customer.city ? String(customer.city).slice(0, 100) : undefined,
+      administrative_district_level_1: customer.state ? String(customer.state).slice(0, 100) : undefined,
+      postal_code: customer.zip ? String(customer.zip).slice(0, 20) : undefined,
+      country: customer.country === 'EC' ? 'EC' : 'US',
+      first_name: customer.name ? String(customer.name).slice(0, 100) : undefined,
+      last_name: customer.lastname ? String(customer.lastname).slice(0, 100) : undefined,
+    };
+  }
+
+  const en = customer?.idioma === 'en';
+  let resp, data;
+  try {
+    resp = await fetch(SQUARE_PAYMENTS_API, {
+      method: 'POST',
+      headers: {
+        'Authorization': `Bearer ${env.SQUARE_ACCESS_TOKEN}`,
+        'Content-Type': 'application/json',
+        'Square-Version': SQUARE_VERSION,
+      },
+      body: JSON.stringify(payload),
+    });
+    data = await resp.json().catch(() => ({}));
+  } catch (e) {
+    // Resultado desconocido: la tienda reintenta con el MISMO token y la MISMA clave (Square
+    // devuelve el pago ya creado si lo hubo). La reserva de la tarjeta de regalo se deja
+    // viva: si Square sí cobró, el webhook la confirma; si no, la alarm de la DO la libera.
+    console.error('CreatePayment: error de red', referenceId, e && e.message);
+    return jsonOk({ ok: false, code: 'NETWORK', retryable: true,
+      error: en ? 'We could not reach the payment system.' : 'No pudimos conectar con el sistema de pago.' }, allowed, 502);
+  }
+
+  const payment = data && data.payment;
+  if (!resp.ok || !payment) {
+    const codes = (Array.isArray(data && data.errors) ? data.errors : []).map(e => e && e.code).filter(Boolean);
+    // Solo códigos y estado HTTP al log — nunca el token ni el detalle de la tarjeta.
+    console.error('CreatePayment rechazado', resp.status, referenceId, codes.join(','));
+    if (codes.includes('IDEMPOTENCY_KEY_REUSED')) {
+      let again = null;
+      try { const raw = await env.CACUSA_KV.get(kvKey); again = raw ? JSON.parse(raw) : null; } catch (_) {}
+      if (again && again.processed) return walletSuccess(again, allowed, { replay: true });
+      return jsonOk({ ok: false, code: 'IN_PROGRESS',
+        error: en ? 'This payment is already being processed. Please wait a moment before trying again.'
+                  : 'Este pago ya se está procesando. Espera un momento antes de intentar de nuevo.' }, allowed, 409);
+    }
+    if (resp.status >= 500 || resp.status === 429) {
+      return jsonOk({ ok: false, code: 'NETWORK', retryable: true,
+        error: en ? 'The payment system is not responding.' : 'El sistema de pago no responde.' }, allowed, 502);
+    }
+    // Rechazo definitivo (4xx): no se cobró. Se libera la tarjeta de regalo y la tienda
+    // genera una clave nueva para el próximo intento.
+    if (gcReservationRef) await gcRelease(env, ctx.gcCode, gcReservationRef).catch(e => console.error('gcRelease falló:', e.message));
+    pending.inline.state = 'declined';
+    await env.CACUSA_KV.put(kvKey, JSON.stringify(pending), { expirationTtl: PENDING_TTL_SECONDS }).catch(() => {});
+    const declineCode = codes.find(c => SQUARE_DECLINE_CODES.has(c)) || (resp.status === 402 ? 'GENERIC_DECLINE' : '');
+    if (declineCode) {
+      return jsonOk({ ok: false, code: 'DECLINED', reason: declineCode,
+        error: en ? 'Your payment was declined.' : 'Tu pago fue rechazado.' }, allowed, 402);
+    }
+    return jsonOk({ ok: false, code: 'PAYMENT_ERROR',
+      error: en ? 'We could not process this payment.' : 'No pudimos procesar este pago.' }, allowed, 400);
+  }
+
+  pending.squarePaymentId = String(payment.id || '').slice(0, 64);
+  if (payment.status === 'FAILED' || payment.status === 'CANCELED') {
+    if (gcReservationRef) await gcRelease(env, ctx.gcCode, gcReservationRef).catch(e => console.error('gcRelease falló:', e.message));
+    pending.inline.state = 'declined';
+    await env.CACUSA_KV.put(kvKey, JSON.stringify(pending), { expirationTtl: PENDING_TTL_SECONDS }).catch(() => {});
+    return jsonOk({ ok: false, code: 'DECLINED', reason: payment.status,
+      error: en ? 'Your payment was declined.' : 'Tu pago fue rechazado.' }, allowed, 402);
+  }
+
+  // Misma reconciliación que el webhook (S05): monto, moneda y location reales.
+  const paidCents = payment.amount_money?.amount;
+  if (paidCents !== q.netCents || payment.amount_money?.currency !== 'USD' || payment.location_id !== env.SQUARE_LOCATION_ID) {
+    console.error('CreatePayment: no coincide con lo esperado', { referenceId, expectedCents: q.netCents, paidCents, currency: payment.amount_money?.currency });
+    pending.inline.state = 'mismatch';
+    await env.CACUSA_KV.put(kvKey, JSON.stringify(pending), { expirationTtl: PENDING_TTL_SECONDS }).catch(() => {});
+    await notifyAdminPush('CACUSA · Pago con tarjeta sin registrar',
+      `⚠ Square cobró $${((Number(paidCents) || 0) / 100).toFixed(2)} (${label}) pero no coincide con el pedido esperado ($${(q.netCents / 100).toFixed(2)}) — revisalo en Square y cárgalo a mano`, env);
+    return jsonOk({ ok: false, code: 'MISMATCH',
+      error: en ? 'We received your payment but could not register the order automatically. We will contact you on WhatsApp.'
+                : 'Recibimos tu pago pero no pudimos registrar el pedido automáticamente. Te escribimos por WhatsApp.' }, allowed, 500);
+  }
+
+  if (payment.status !== 'COMPLETED') {
+    // APPROVED/PENDING: Square todavía no lo completó. El webhook payment.updated (COMPLETED)
+    // crea el pedido con este mismo registro.
+    pending.inline.state = 'pending_square';
+    await env.CACUSA_KV.put(kvKey, JSON.stringify(pending), { expirationTtl: PENDING_TTL_SECONDS });
+    return walletSuccess(pending, allowed, { pending: true });
+  }
+
+  pending.inline.state = 'paid';
+  try {
+    await finalizePaidOrder(env, kvKey, pending, referenceId);
+  } catch (e) {
+    // Ya se cobró: la clienta ve el éxito. El registro queda sin `processed` y el webhook
+    // payment.updated (Square reintenta ante 500) termina de crear el pedido.
+    console.error('finalizePaidOrder falló tras cobrar (el webhook lo reintenta):', referenceId, e.message);
+    await env.CACUSA_KV.put(kvKey, JSON.stringify(pending), { expirationTtl: PENDING_TTL_SECONDS }).catch(() => {});
+    return walletSuccess(pending, allowed, { orderPending: true });
+  }
+  return walletSuccess(pending, allowed);
+}
+
 export default {
   async fetch(request, env) {
     const url     = new URL(request.url);
@@ -1168,6 +1576,27 @@ export default {
     // ── CORS preflight ──────────────────────────────────────────────────
     if (request.method === 'OPTIONS') {
       return new Response(null, { status: 204, headers: corsHeaders(allowed) });
+    }
+
+    // ── Wave 3: pago dentro del checkout (apagado salvo config.payments.inlineWallets) ──
+    if (url.pathname === '/pub/pay-config' || url.pathname === '/quote' || url.pathname === '/pay/token') {
+      if (!originAllowed(request, allowed)) return jsonError('Origen no permitido', 403, allowed);
+      const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
+      if (url.pathname === '/pub/pay-config') {
+        if (request.method !== 'GET') return jsonError('Method not allowed', 405, allowed);
+        return await handlePayConfig(env, allowed);
+      }
+      if (request.method !== 'POST') return jsonError('Method not allowed', 405, allowed);
+      // /quote se pide al abrir el paso 2 y al cambiar cupón/tarjeta de regalo; /pay/token
+      // solo al pagar. Contadores separados en la DO (sin escrituras de KV).
+      const rl = url.pathname === '/quote' ? ['payquote', 30, 600] : ['paytoken', 8, 600];
+      if (!(await rateLimit(env, rl[0], ip, rl[1], rl[2]))) {
+        return jsonError('Demasiados intentos. Espera unos minutos e intenta de nuevo.', 429, allowed);
+      }
+      let body;
+      try { body = await request.json(); } catch { return jsonError('Cuerpo JSON inválido', 400, allowed); }
+      if (!body || typeof body !== 'object') return jsonError('Cuerpo JSON inválido', 400, allowed);
+      return url.pathname === '/quote' ? await handleQuote(body, env, allowed) : await handlePayToken(body, env, allowed);
     }
 
     if (request.method !== 'POST') {
@@ -1196,7 +1625,7 @@ export default {
 function corsHeaders(origin) {
   return {
     'Access-Control-Allow-Origin': origin,
-    'Access-Control-Allow-Methods': 'POST, OPTIONS',
+    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
     'Access-Control-Allow-Headers': 'Content-Type'
   };
 }
