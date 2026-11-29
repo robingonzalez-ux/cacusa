@@ -147,8 +147,11 @@ export default {
   // Wave 2: antes de los correos, "Entregado" automático por USPS (runAutoDelivered). Las dos
   // tareas comparten el tope de ~50 llamadas externas por ejecución: lo que gasta la primera se
   // le descuenta a la segunda (CRON_SUBREQ_TOTAL).
+  // Wave 3: segundo Cron Trigger opcional "3 13 * * *" (08:03 en Ecuador) → resumen de la mañana
+  // por push (runMorningCron). Cualquier otra expresión (la de siempre, "7 16 * * *") corre runCron.
   async scheduled(event, env, ctx) {
-    ctx.waitUntil(runCron(env));
+    if (event && event.cron === MORNING_CRON) ctx.waitUntil(runMorningCron(env));
+    else ctx.waitUntil(runCron(env));
   },
   async fetch(request, env, ctx) {
     const origin      = request.headers.get('Origin') || '';
@@ -329,6 +332,13 @@ export default {
         return await handleReviewSubmit(body, env, allowOrigin, request);
       }
 
+      // Avísame cuando vuelva (wave 3): pública, solo desde la tienda (Origin), con rateLimit por
+      // IP y tope diario global en la DO. Ver handleStockNotify().
+      if (path.endsWith('/stock/notify')) {
+        if (!ORIGIN_ALLOWLIST.includes(origin)) return err('No permitido', 403, allowOrigin);
+        return await handleStockNotify(body, env, allowOrigin, request);
+      }
+
       // Cupones — validación pública (origin-restringida, rate-limited)
       if (path.endsWith('/coupon/validate')) {
         if (!ORIGIN_ALLOWLIST.includes(origin)) return err('No permitido', 403, allowOrigin);
@@ -497,9 +507,13 @@ export default {
       if (path.endsWith('/product/count'))      return await handleProductCount(body, env, allowOrigin);
       if (path.endsWith('/cost/list'))          return await handleCostList(env, allowOrigin, session);
       if (path.endsWith('/cost/set'))           return await handleCostSet(body, env, allowOrigin, session);
-      if (path.endsWith('/stock/list'))       return await handleStockList(env, allowOrigin);
-      if (path.endsWith('/stock/set'))        return await handleStockSet(body, env, allowOrigin, session);
-      if (path.endsWith('/stock/adjust'))     return await handleStockAdjust(body, env, allowOrigin, session);
+      if (path.endsWith('/stock/list'))       return await handleStockList(env, allowOrigin, ctx);
+      if (path.endsWith('/stock/set'))        return await handleStockSet(body, env, allowOrigin, session, ctx);
+      if (path.endsWith('/stock/adjust'))     return await handleStockAdjust(body, env, allowOrigin, session, ctx);
+      if (path.endsWith('/reorder/set'))      return await handleReorderSet(body, env, allowOrigin, session);
+      if (path.endsWith('/crm/get'))          return await handleCrmGet(body, env, allowOrigin);
+      if (path.endsWith('/crm/note'))         return await handleCrmNote(body, env, allowOrigin, session);
+      if (path.endsWith('/summary/daily'))    return await handleDailySummary(body, env, allowOrigin);
       if (path.endsWith('/stock/history'))    return await handleStockHistory(body, env, allowOrigin);
       if (path.endsWith('/reviews/list'))     return await handleReviewsList(body, env, allowOrigin);
       if (path.endsWith('/reviews/moderate')) return await handleReviewsModerate(body, env, allowOrigin, session);
@@ -1394,7 +1408,7 @@ async function handleOrder(body, env, origin, ctx, request) {
   if (gcReserved) await gcCommit(env, gcCodeReq, orderRef).catch(e => console.error('gcCommit falló (el pedido ya se guardó igual):', e.message));
   if (idemKey) await env.CACUSA_KV.put(`idem:${idemKey}`, JSON.stringify({ orderId: newOrder.id, fingerprint }), { expirationTtl: 86400 });
   if (idemClaimed) await orderIdemFinalize(env, idemKey, newOrder.id, fingerprint).catch(() => {});
-  await stockFinishNewOrder(env, newOrder, stockPlanNew);
+  await stockFinishNewOrder(env, newOrder, stockPlanNew, ctx);
   if (ctx) ctx.waitUntil(refreshOrdersCache(env).catch(() => {}));
   // Si esta clienta tenía un carrito marcado como abandonado, ya no lo está — compró.
   // Best-effort: nunca debe afectar la respuesta del pedido si falla.
@@ -1455,7 +1469,7 @@ async function handleOrderManual(body, env, origin, session, ctx) {
   // Stock (18 nov): solo líneas con id del catálogo; sin ids no se consulta nada.
   const stockPlanNew = newOrder.productos.some((p) => p.id) ? await stockPrepareNewOrder(env, newOrder) : null;
   await env.CACUSA_KV.put(orderKey(newOrder.id), JSON.stringify(newOrder));
-  await stockFinishNewOrder(env, newOrder, stockPlanNew);
+  await stockFinishNewOrder(env, newOrder, stockPlanNew, ctx);
   if (ctx) ctx.waitUntil(refreshOrdersCache(env).catch(() => {}));
   const orderEmailLc = (newOrder.cliente?.email || '').toLowerCase();
   if (ctx && orderEmailLc) ctx.waitUntil(removeCartLead(orderEmailLc, env).catch(() => {}));
@@ -1543,7 +1557,7 @@ async function handleOrderManualV2(order, env, origin, session, ctx) {
   if (!newOrder.numero && order.numero) newOrder.numero = String(newOrder.id);
   const stockPlanNew = productos.some((p) => p.id) ? await stockPrepareNewOrder(env, newOrder, catalog) : null;
   await env.CACUSA_KV.put(orderKey(newOrder.id), JSON.stringify(newOrder));
-  await stockFinishNewOrder(env, newOrder, stockPlanNew);
+  await stockFinishNewOrder(env, newOrder, stockPlanNew, ctx);
   if (ctx) ctx.waitUntil(refreshOrdersCache(env).catch(() => {}));
   const orderEmailLc = email.toLowerCase();
   if (ctx && orderEmailLc) ctx.waitUntil(removeCartLead(orderEmailLc, env).catch(() => {}));
@@ -1722,7 +1736,7 @@ async function handleOrderUpdate(body, env, origin, session, ctx) {
   await env.CACUSA_KV.put(orderKey(id), JSON.stringify(order));
   if (stockPlanUpd) {
     const reason = !wasCancelled && order.estado === 'Cancelado' ? 'Pedido cancelado' : 'Pieza del pedido';
-    await stockCommit(env, stockPlanUpd, stockNames, { by: session.user, reason, ref: orderStockRef(order), opId: 'ordupd:' + id + ':' + order.updatedAt })
+    await stockCommit(env, stockPlanUpd, stockNames, { by: session.user, reason, ref: orderStockRef(order), opId: 'ordupd:' + id + ':' + order.updatedAt, ctx })
       .catch((e) => console.error('stock commit (update):', e.message));
   }
   if (ctx) ctx.waitUntil(refreshOrdersCache(env).catch(() => {}));
@@ -1750,7 +1764,7 @@ async function archiveOrder(order, env, origin, session, ctx) {
   order.updatedAt = now; order.updatedBy = session.user;
   const plan = Object.keys(deltas).length ? await stockPlan(env, deltas) : null;
   await env.CACUSA_KV.put(orderKey(order.id), JSON.stringify(order));
-  if (plan) await stockCommit(env, plan, names, { by: session.user, reason: 'Pedido archivado', ref: orderStockRef(order), opId: 'ordarch:' + order.id + ':' + now })
+  if (plan) await stockCommit(env, plan, names, { by: session.user, reason: 'Pedido archivado', ref: orderStockRef(order), opId: 'ordarch:' + order.id + ':' + now, ctx })
     .catch((e) => console.error('stock commit (archivar):', e.message));
   if (ctx) ctx.waitUntil(refreshOrdersCache(env).catch(() => {}));
   return ok({ ok: true, archived: true, deleted: true, order: orderForPanel(order) }, origin);
@@ -1771,7 +1785,7 @@ async function restoreOrder(order, env, origin, session, ctx) {
   order.restoredAt = now; order.restoredBy = session.user;
   order.updatedAt = now; order.updatedBy = session.user;
   await env.CACUSA_KV.put(orderKey(order.id), JSON.stringify(order));
-  if (plan) await stockCommit(env, plan, names, { by: session.user, reason: 'Pedido restaurado', ref: orderStockRef(order), opId: 'ordrest:' + order.id + ':' + now })
+  if (plan) await stockCommit(env, plan, names, { by: session.user, reason: 'Pedido restaurado', ref: orderStockRef(order), opId: 'ordrest:' + order.id + ':' + now, ctx })
     .catch((e) => console.error('stock commit (restaurar):', e.message));
   if (ctx) ctx.waitUntil(refreshOrdersCache(env).catch(() => {}));
   return ok({ ok: true, restored: true, order: orderForPanel(order) }, origin);
@@ -2612,7 +2626,17 @@ async function stockGetMany(env, ids) {
 // Aplica movimientos [{id, delta} | {id, set}] de forma atómica. Devuelve
 // {results:[{id, before, after, delta, oversold}], oversold:{id: n}, logged}.
 // opId (opcional) hace la operación idempotente: un reintento con el mismo opId no la repite.
-async function stockApply(env, items, { by = '', reason = '', ref = '', opId = '' } = {}) {
+// Wave 3: después de aplicar, las piezas que cruzaron 0 disparan los avisos "volvió" y el aviso a
+// la tienda (stockAfterCrossings). opts.ctx (si viene) lo hace en segundo plano con waitUntil.
+async function stockApply(env, items, opts = {}) {
+  const res = await stockApplyCore(env, items, opts);
+  if (!res.replay && res.results && res.results.length) {
+    const job = stockAfterCrossings(env, res.results).catch((e) => console.error('stock (cruces de 0):', e.message));
+    if (opts.ctx) opts.ctx.waitUntil(job); else await job;
+  }
+  return res;
+}
+async function stockApplyCore(env, items, { by = '', reason = '', ref = '', opId = '' } = {}) {
   const clean = items.map((it) => ({
     id: String(it.id),
     ...(it.set != null ? { set: Math.min(STOCK_MAX, Math.max(0, Math.round(it.set))) } : { delta: Math.round(Number(it.delta) || 0) }),
@@ -2694,7 +2718,7 @@ async function stockOversoldAlert(env, oversold, names = {}) {
 async function stockCommit(env, plan, names = {}, meta = {}) {
   const deltas = plan.deltas || Object.fromEntries(Object.entries(plan.next).map(([id, q]) => [id, q - (plan.before.get(id) || 0)]));
   const items = Object.entries(deltas).map(([id, delta]) => ({ id, delta }));
-  const res = await stockApply(env, items, { reason: meta.reason || 'Pedido', by: meta.by || '', ref: meta.ref || '', opId: meta.opId || '' });
+  const res = await stockApply(env, items, { reason: meta.reason || 'Pedido', by: meta.by || '', ref: meta.ref || '', opId: meta.opId || '', ctx: meta.ctx });
   if (!res.replay) await stockOversoldAlert(env, res.oversold, names);
   return res;
 }
@@ -2735,12 +2759,12 @@ async function stockPrepareNewOrder(env, order, catalog) {
     return null;
   }
 }
-async function stockFinishNewOrder(env, order, plan) {
+async function stockFinishNewOrder(env, order, plan, ctx) {
   if (order.stockPending) {
     await adminPush(env, 'CACUSA · Stock sin descontar', `No se pudo descontar el stock del pedido ${sanitizePushText(order.numero || order.id)} (catálogo no disponible). Ajústalo a mano.`, 'cacusa-stock', 'normal');
     return;
   }
-  if (plan) await stockCommit(env, plan, plan.names, { reason: 'Venta', by: order.createdBy || 'tienda', ref: orderStockRef(order), opId: 'ordnew:' + order.id })
+  if (plan) await stockCommit(env, plan, plan.names, { reason: 'Venta', by: order.createdBy || 'tienda', ref: orderStockRef(order), opId: 'ordnew:' + order.id, ctx })
     .catch((e) => console.error('stock commit:', e.message));
 }
 
@@ -2754,7 +2778,7 @@ async function handlePubStock(env, origin) {
   });
 }
 // POST /stock/list (sesión) — stock efectivo de TODOS los productos del catálogo (sin llave = 1).
-async function handleStockList(env, origin) {
+async function handleStockList(env, origin, ctx) {
   if (!env.CACUSA_KV) return err('KV no configurado en el Worker', 500, origin);
   const catalog = await fetchCatalogForOrderValidation();
   if (!catalog) return err('No se pudo leer el catálogo. Intenta de nuevo en un momento.', 502, origin);
@@ -2764,11 +2788,18 @@ async function handleStockList(env, origin) {
   for (const id of ids) stock[id] = map.get(id);
   // Repara stock_soldout si quedó desfasada (ej. una escritura que falló).
   await stockSoldoutSync(env, stock).catch(() => {});
-  return ok({ ok: true, stock, default: STOCK_DEFAULT }, origin);
+  // Wave 3: punto de reposición (privado) y cuántas personas esperan el aviso de cada pieza.
+  // Además, si quedó un aviso a la tienda pospuesto (ventana de 30 min), se manda ahora.
+  const [reorder, waiting] = await Promise.all([
+    reorderRead(env).then(reorderPublic).catch(() => ({})),
+    bisIndexRead(env).then(bisWaitingPublic).catch(() => ({})),
+  ]);
+  if (ctx) ctx.waitUntil(stockDispatchFlushPending(env).catch(() => {}));
+  return ok({ ok: true, stock, default: STOCK_DEFAULT, reorder, waiting }, origin);
 }
 // POST /stock/set (sesión) { id, qty } — entero 0..9999, id del catálogo. Fija un valor absoluto
 // (lo siguen usando "Sí, es el mismo", el ingreso por lote y los paneles viejos); queda en el historial.
-async function handleStockSet(body, env, origin, session) {
+async function handleStockSet(body, env, origin, session, ctx) {
   if (!env.CACUSA_KV) return err('KV no configurado en el Worker', 500, origin);
   const id = body.id != null ? String(body.id) : '';
   if (!/^[A-Za-z0-9_-]{1,50}$/.test(id)) return err('Id de producto inválido', 400, origin);
@@ -2777,14 +2808,14 @@ async function handleStockSet(body, env, origin, session) {
   const catalog = await fetchCatalogForOrderValidation();
   if (!catalog) return err('No se pudo leer el catálogo. Intenta de nuevo en un momento.', 502, origin);
   if (!catalog.products.some((p) => p && String(p.id) === id)) return err('Producto no encontrado en el catálogo publicado (si es nuevo, publícalo primero)', 400, origin);
-  const res = await stockApply(env, [{ id, set: qty }], { by: session.user, reason: stockReasonClean(body.reason) || 'Ajuste (cantidad fija)' });
+  const res = await stockApply(env, [{ id, set: qty }], { by: session.user, reason: stockReasonClean(body.reason) || 'Ajuste (cantidad fija)', ctx });
   console.log('stock/set', id, qty, 'por', session.user);
   return ok({ ok: true, id, qty: res.results[0] ? res.results[0].after : qty }, origin);
 }
 // POST /stock/adjust (sesión) { items:[{id, delta, reason}], opId? } — movimientos relativos
 // (+3 llegaron, −1 rota…) aplicados juntos y de forma atómica. opId (del panel) hace que un
 // reintento por un corte de red no sume dos veces. Devuelve el stock resultante de cada pieza.
-async function handleStockAdjust(body, env, origin, session) {
+async function handleStockAdjust(body, env, origin, session, ctx) {
   if (!env.CACUSA_KV) return err('KV no configurado en el Worker', 500, origin);
   const items = Array.isArray(body.items) ? body.items : null;
   if (!items || !items.length) return err('Faltan los movimientos (items)', 400, origin);
@@ -2803,7 +2834,7 @@ async function handleStockAdjust(body, env, origin, session) {
   const known = new Set(catalog.products.filter((p) => p && p.id != null).map((p) => String(p.id)));
   const missing = clean.find((it) => !known.has(it.id));
   if (missing) return err('Producto no encontrado en el catálogo publicado (si es nuevo, publícalo primero)', 400, origin);
-  const res = await stockApply(env, clean, { by: session.user, opId });
+  const res = await stockApply(env, clean, { by: session.user, opId, ctx });
   const stock = {};
   for (const r of res.results) stock[r.id] = r.after;
   return ok({ ok: true, stock, results: res.results, logged: res.logged, replay: !!res.replay }, origin);
@@ -2819,6 +2850,402 @@ async function handleStockHistory(body, env, origin) {
   catch (e) { console.error('stock history:', e.message); return err('No se pudo leer el historial', 502, origin); }
   if (!d) return ok({ ok: true, id, items: [], unavailable: true }, origin);
   return ok({ ok: true, id, items: d.items || [] }, origin);
+}
+
+// ── Clientas: notas y etiquetas privadas (wave 3) ───────────────────────────────────────
+// Una llave por clienta, crm:<id>, con id = primeros 32 hex del SHA-256 de "e:<correo en
+// minúsculas>" (o "t:<solo dígitos del teléfono>" si no hay correo) — lo calcula el panel con
+// los mismos datos que ya usa para agrupar pedidos. La llave no lleva el correo en claro; el
+// contenido (nota + etiquetas) vive solo en KV, nunca en un repo ni en products.json.
+// KV: 1 lectura en bloque por cada 100 clientas al abrir Clientas; 1 escritura por cada nota
+// guardada (y 1 borrado si la ficha "solo teléfono" pasa a la del correo).
+const CRM_ID_RE = /^[a-f0-9]{32}$/;
+const CRM_NOTE_MAX = 2000;
+const CRM_TAGS_MAX = 12;
+const CRM_TAG_MAX = 24;
+const CRM_GET_MAX = 1000;
+function crmKey(id) { return 'crm:' + id; }
+function crmCleanNote(v) {
+  return String(v == null ? '' : v).replace(/\r\n?/g, '\n').replace(/[\u0000-\u0008\u000B-\u001F\u007F-\u009F\u2028\u2029]+/g, ' ').trim().slice(0, CRM_NOTE_MAX);
+}
+function crmCleanTags(v) {
+  const out = [];
+  for (const t of (Array.isArray(v) ? v : [])) {
+    const s = String(t == null ? '' : t).replace(/[\u0000-\u001F\u007F-\u009F\u2028\u2029,]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, CRM_TAG_MAX);
+    if (s && !out.some((x) => x.toLowerCase() === s.toLowerCase())) out.push(s);
+    if (out.length >= CRM_TAGS_MAX) break;
+  }
+  return out;
+}
+function crmParse(raw) {
+  let r = null;
+  try { r = JSON.parse(raw || 'null'); } catch (_) { r = null; }
+  if (!r || typeof r !== 'object') return null;
+  return { note: crmCleanNote(r.note), tags: crmCleanTags(r.tags), updatedAt: String(r.updatedAt || ''), updatedBy: String(r.updatedBy || '') };
+}
+// POST /crm/get (sesión) { ids: [id…] } → { ok, notes: { id: { note, tags, updatedAt, updatedBy } } }
+async function handleCrmGet(body, env, origin) {
+  if (!env.CACUSA_KV) return err('KV no configurado en el Worker', 500, origin);
+  const ids = [...new Set((Array.isArray(body.ids) ? body.ids : []).map(String).filter((x) => CRM_ID_RE.test(x)))].slice(0, CRM_GET_MAX);
+  const notes = {};
+  if (ids.length) {
+    const vals = await kvGetMany(env, ids.map(crmKey));
+    for (const id of ids) { const r = crmParse(vals.get(crmKey(id))); if (r) notes[id] = r; }
+  }
+  return ok({ ok: true, notes }, origin);
+}
+// POST /crm/note (sesión) { id, alt?, note, tags, baseUpdatedAt? } — guarda (o borra, si queda
+// vacía) la ficha privada. alt = la llave vieja "solo teléfono" de la misma clienta: el panel ya
+// juntó su contenido en lo que manda, y acá se borra. baseUpdatedAt (opcional) = la versión que
+// la persona tenía en pantalla: si otra cuenta la cambió entretanto → 409 con la actual.
+async function handleCrmNote(body, env, origin, session) {
+  if (!env.CACUSA_KV) return err('KV no configurado en el Worker', 500, origin);
+  const id = String(body.id || '');
+  if (!CRM_ID_RE.test(id)) return err('Clienta inválida', 400, origin);
+  const alt = body.alt != null && body.alt !== '' ? String(body.alt) : '';
+  if (alt && (!CRM_ID_RE.test(alt) || alt === id)) return err('Clienta inválida', 400, origin);
+  if (body.note != null && typeof body.note !== 'string') return err('La nota debe ser texto', 400, origin);
+  if (String(body.note || '').length > CRM_NOTE_MAX + 200) return err(`La nota puede tener hasta ${CRM_NOTE_MAX} caracteres`, 400, origin);
+  const note = crmCleanNote(body.note);
+  const tags = crmCleanTags(body.tags);
+  const current = crmParse(await env.CACUSA_KV.get(crmKey(id)));
+  if ('baseUpdatedAt' in body && (current ? current.updatedAt : '') !== String(body.baseUpdatedAt || '')) {
+    return jsonResp({ error: 'Otra persona cambió esta ficha mientras la editabas.', conflict: true, current }, 409, origin);
+  }
+  if (!note && !tags.length) {
+    if (current) await env.CACUSA_KV.delete(crmKey(id));
+    if (alt) await env.CACUSA_KV.delete(crmKey(alt));
+    return ok({ ok: true, id, deleted: true, rec: null }, origin);
+  }
+  const rec = { note, tags, updatedAt: new Date().toISOString(), updatedBy: session.user };
+  await env.CACUSA_KV.put(crmKey(id), JSON.stringify(rec));
+  if (alt) await env.CACUSA_KV.delete(crmKey(alt));
+  return ok({ ok: true, id, rec }, origin);
+}
+
+// ── Punto de reposición por pieza (wave 3) ───────────────────────────────────────────────
+// Opcional: "avísame cuando queden N". Privado (una sola llave en KV, admin_reorder), nunca en
+// el catálogo público. /stock/list lo devuelve junto con el stock.
+const REORDER_KEY = 'admin_reorder';
+const REORDER_MAX = 999;
+const REORDER_MAX_ENTRIES = 5000;
+async function reorderRead(env) {
+  let d = null;
+  try { d = JSON.parse(await env.CACUSA_KV.get(REORDER_KEY)); } catch (_) { d = null; }
+  if (!d || typeof d !== 'object' || !d.points || typeof d.points !== 'object') d = { points: {} };
+  return d;
+}
+function reorderPublic(d) {
+  const out = {};
+  for (const [id, v] of Object.entries((d && d.points) || {})) if (Number.isInteger(v) && v >= 0) out[id] = v;
+  return out;
+}
+// POST /reorder/set (sesión) { id, point (entero 0..999, o null = quitar) } → { ok, reorder }
+async function handleReorderSet(body, env, origin, session) {
+  if (!env.CACUSA_KV) return err('KV no configurado en el Worker', 500, origin);
+  const id = body.id != null ? String(body.id) : '';
+  if (!/^[A-Za-z0-9_-]{1,50}$/.test(id)) return err('Id de producto inválido', 400, origin);
+  const del = body.point === null || body.point === '';
+  if (!del && (!Number.isInteger(body.point) || body.point < 0 || body.point > REORDER_MAX)) return err(`El punto de reposición debe ser un entero entre 0 y ${REORDER_MAX}`, 400, origin);
+  const d = await reorderRead(env);
+  if (del) delete d.points[id];
+  else {
+    if (!(id in d.points) && Object.keys(d.points).length >= REORDER_MAX_ENTRIES) return err('Se alcanzó el máximo de puntos de reposición', 400, origin);
+    d.points[id] = body.point;
+  }
+  d.updatedAt = new Date().toISOString(); d.updatedBy = session.user;
+  const txt = JSON.stringify(d);
+  try { await env.CACUSA_KV.put(REORDER_KEY, txt); }
+  catch (e) { await new Promise((r) => setTimeout(r, 1100)); await env.CACUSA_KV.put(REORDER_KEY, txt); } // 1 escritura/s por llave
+  return ok({ ok: true, reorder: reorderPublic(d) }, origin);
+}
+
+// ── Avísame cuando vuelva (wave 3) ───────────────────────────────────────────────────────
+// POST /stock/notify {productId, email, lang} — pública (sin sesión), solo desde la tienda
+// (Origin). Límites sin gastar KV: 5/hora por IP y BIS_GLOBAL_PER_DAY altas nuevas al día en
+// total (DO rateLimit). La lista vive en bis:<productId> ({subs:[{e,l,t}]}, sin repetidos, máx.
+// 200) y un índice chico, bis_index ({ids:{id:{n,p}}}), para que el panel muestre "N esperando
+// aviso" y el cron sepa qué listas quedaron a medias, sin listar llaves (KV list cuesta cupo).
+// KV: 2 escrituras por alta nueva (lista + índice); una repetida no escribe nada.
+// Cuando una pieza pasa de 0 a más de 0 (cualquier camino de stockApply: ajuste o cantidad fija
+// del panel, archivar un pedido, cancelar…), se manda UN correo a cada persona de la lista, en su
+// idioma, con el link a la pieza, y se borra la lista. Hasta BIS_SEND_BATCH correos por
+// ejecución; si quedan, la lista queda marcada (p) y el cron sigue al día siguiente.
+const BIS_MAX_PER_PRODUCT = 200;
+const BIS_IP_PER_HOUR = 5;
+const BIS_GLOBAL_PER_DAY = 60;
+const BIS_SEND_BATCH = 20;
+const BIS_INDEX_KEY = 'bis_index';
+function bisKey(id) { return 'bis:' + String(id); }
+function bisParse(raw) {
+  let d = null;
+  try { d = JSON.parse(raw || 'null'); } catch (_) { d = null; }
+  const subs = (d && Array.isArray(d.subs) ? d.subs : []).filter((s) => s && isValidEmail(s.e)).map((s) => ({ e: String(s.e).toLowerCase(), l: s.l === 'en' ? 'en' : 'es', t: String(s.t || '') }));
+  return { subs, pending: !!(d && d.pending) };
+}
+async function bisIndexRead(env) {
+  let d = null;
+  try { d = JSON.parse(await env.CACUSA_KV.get(BIS_INDEX_KEY)); } catch (_) { d = null; }
+  return d && d.ids && typeof d.ids === 'object' ? d : { ids: {} };
+}
+// n = cuántas esperan (0 = sacar del índice); p = lista a medias (quedaron correos por mandar).
+async function bisIndexSet(env, id, n, p = false) {
+  const write = async () => {
+    const d = await bisIndexRead(env);
+    const prev = d.ids[id];
+    if (!n) { if (!prev) return; delete d.ids[id]; }
+    else { if (prev && prev.n === n && !!prev.p === !!p) return; d.ids[id] = p ? { n, p: 1 } : { n }; }
+    d.updatedAt = new Date().toISOString();
+    await env.CACUSA_KV.put(BIS_INDEX_KEY, JSON.stringify(d));
+  };
+  try { await write(); }
+  catch (e) { await new Promise((r) => setTimeout(r, 1100)); await write(); } // 1 escritura/s por llave
+}
+function bisWaitingPublic(d) {
+  const out = {};
+  for (const [id, v] of Object.entries((d && d.ids) || {})) if (v && v.n > 0) out[id] = v.n;
+  return out;
+}
+async function handleStockNotify(body, env, origin, request) {
+  if (!env.CACUSA_KV) return err('Servicio no disponible', 503, origin);
+  if (!(await rateLimit(env, 'bis-ip', clientIp(request), BIS_IP_PER_HOUR, 3600))) return err('Demasiados intentos. Prueba de nuevo en un rato.', 429, origin);
+  const productId = body.productId != null ? String(body.productId) : '';
+  if (!/^[A-Za-z0-9_-]{1,50}$/.test(productId)) return err('Producto inválido', 400, origin);
+  const email = String(body.email || '').trim().toLowerCase();
+  if (!isValidEmail(email)) return err('Correo inválido', 400, origin);
+  const lang = body.lang === 'en' ? 'en' : 'es';
+  const catalog = await fetchCatalogForOrderValidation();
+  if (!catalog) return err('No se pudo verificar el producto. Intenta de nuevo en un momento.', 502, origin);
+  const prod = catalog.products.find((p) => p && String(p.id) === productId);
+  if (!prod) return err('Producto no encontrado', 400, origin);
+  // Si ya hay stock, no se guarda nada (el aviso solo sale al pasar de 0 a más de 0).
+  const qty = (await stockGetMany(env, [productId])).get(productId);
+  if (qty > 0) return ok({ ok: true, inStock: true }, origin);
+  const cur = bisParse(await env.CACUSA_KV.get(bisKey(productId)));
+  if (cur.subs.some((s) => s.e === email)) return ok({ ok: true }, origin); // ya estaba: sin escribir
+  if (cur.subs.length >= BIS_MAX_PER_PRODUCT) return err('Ya hay muchas personas esperando esta pieza. Escríbenos por WhatsApp.', 409, origin);
+  if (!(await rateLimit(env, 'bis-day', 'all', BIS_GLOBAL_PER_DAY, 86400))) return err('Demasiados avisos por hoy. Prueba mañana.', 429, origin);
+  cur.subs.push({ e: email, l: lang, t: new Date().toISOString() });
+  await env.CACUSA_KV.put(bisKey(productId), JSON.stringify({ subs: cur.subs, ...(cur.pending ? { pending: true } : {}) }));
+  await bisIndexSet(env, productId, cur.subs.length, cur.pending).catch((e) => console.error('bis_index:', e.message));
+  return ok({ ok: true }, origin);
+}
+function bisEmailContent(item, lang, { unsubUrl, postal }) {
+  const en = lang === 'en';
+  const price = item.price != null ? `<div style="font-family:Arial,Helvetica,sans-serif;font-size:13px;font-weight:700;color:#C0336E;margin-top:4px;">$${esc(item.price % 1 ? item.price.toFixed(2) : String(item.price))}</div>` : '';
+  const bodyHtml = `
+<p style="margin:0 0 14px;font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.6;color:#6B3A55;">${en ? 'The piece you asked about is available again. Pieces are handmade in small batches, so it may sell out again soon.' : 'La pieza que esperabas ya está disponible otra vez. Las hacemos a mano en pocas unidades, así que puede volver a agotarse pronto.'}</p>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-bottom:6px;">${autoMailItemRow(item, lang, price)}</table>`;
+  const subject = en ? `It's back: ${item.name} — CACUSA by Taitus` : `Volvió: ${item.name} — CACUSA by Taitus`;
+  return {
+    subject,
+    html: emailShellGeneric({
+      lang, preheader: esc(en ? `${item.name} is available again.` : `${item.name} ya está disponible otra vez.`),
+      eyebrow: en ? 'Back in stock' : 'De vuelta en stock', title: esc(item.name),
+      bodyHtml, ctaText: en ? 'See the piece →' : 'Ver la pieza →', ctaUrl: escAttr(item.url),
+      footerExtraHtml: autoMailLegalHtml(lang, unsubUrl, postal, 'bis'),
+      waText: en ? `Hi! I'd like the piece "${item.name}".` : `Hola, me interesa la pieza "${item.name}".`,
+    }),
+  };
+}
+// Manda el aviso de las piezas `ids` (que acaban de volver a tener stock). budget = cuántos
+// correos como máximo en esta ejecución (cada uno es 1 llamada externa; el plan Free da ~50).
+async function bisNotifyRestock(env, ids, { budget = BIS_SEND_BATCH } = {}) {
+  const out = { enviados: 0, quedan: 0, bajas: 0, piezas: 0, error: '' };
+  if (!env.CACUSA_KV || !ids.length) return out;
+  const postal = String(env.MKT_POSTAL_ADDRESS || '').trim();
+  if (!postal || !env.GMAIL_REFRESH_TOKEN) { out.error = 'Falta MKT_POSTAL_ADDRESS o Gmail: las listas quedan guardadas'; return out; }
+  const index = await bisIndexRead(env);
+  const todo = [...new Set(ids.map(String))].filter((id) => index.ids[id]);
+  if (!todo.length) return out;
+  const catalog = await fetchCatalogForOrderValidation();
+  if (!catalog) { out.error = 'catálogo no disponible'; return out; }
+  const byId = new Map(catalog.products.map((p) => [String(p.id), p]));
+  const base = String(env.PUBLIC_WORKER_URL || ADMIN_WORKER_PUBLIC_URL).replace(/\/+$/, '');
+  let accessToken = null, left = Math.max(0, budget), stop = '';
+  for (const id of todo) {
+    if (stop || left <= 0) break;
+    // Una sola ejecución por pieza a la vez (2 reposiciones casi juntas no mandan 2 veces).
+    if (!(await rateLimit(env, 'bis-send', id, 1, 120))) continue;
+    const cur = bisParse(await env.CACUSA_KV.get(bisKey(id)));
+    const prod = byId.get(id);
+    if (!cur.subs.length || !prod) { await env.CACUSA_KV.delete(bisKey(id)); await bisIndexSet(env, id, 0); continue; }
+    out.piezas++;
+    const batch = cur.subs.slice(0, left);
+    const flags = await kvGetMany(env, batch.map((s) => 'mktunsub:' + s.e));
+    let done = 0;
+    for (const s of batch) {
+      if (flags.get('mktunsub:' + s.e)) { out.bajas++; done++; continue; }
+      try {
+        if (!accessToken) accessToken = await gmailAccessToken(env);
+        const item = autoMailProduct(prod, s.l);
+        await sendGmail(env, { to: s.e, accessToken, ...bisEmailContent(item, s.l, { unsubUrl: await mktUnsubUrl(s.e, env, base), postal }) });
+        out.enviados++; done++; left--;
+      } catch (e) {
+        console.error('aviso de reposición falló:', e.message);
+        if (autoMailStopError(e)) { stop = e.message; break; }
+        done++; left--; // un destinatario que falla no traba al resto (no se reintenta)
+      }
+    }
+    const rest = cur.subs.slice(done);
+    if (rest.length) {
+      await env.CACUSA_KV.put(bisKey(id), JSON.stringify({ subs: rest, pending: true }));
+      await bisIndexSet(env, id, rest.length, true);
+      out.quedan += rest.length;
+    } else {
+      await env.CACUSA_KV.delete(bisKey(id));
+      await bisIndexSet(env, id, 0);
+    }
+  }
+  if (out.enviados) await mktAddSent(env, out.enviados).catch(() => {});
+  if (stop) out.error = stop;
+  return out;
+}
+// Cron: sigue con las listas que quedaron a medias, solo si la pieza sigue con stock. Si volvió a
+// agotarse, la lista queda guardada (sin marca) para la próxima reposición.
+async function bisContinuePending(env, { budget = BIS_SEND_BATCH } = {}) {
+  if (!env.CACUSA_KV) return { enviados: 0 };
+  const index = await bisIndexRead(env);
+  const pend = Object.entries(index.ids).filter(([, v]) => v && v.p).map(([id]) => id);
+  if (!pend.length) return { enviados: 0, pendientes: 0 };
+  const qty = await stockGetMany(env, pend);
+  const withStock = pend.filter((id) => qty.get(id) > 0);
+  for (const id of pend.filter((x) => !(qty.get(x) > 0))) {
+    const cur = bisParse(await env.CACUSA_KV.get(bisKey(id)));
+    if (cur.subs.length) await env.CACUSA_KV.put(bisKey(id), JSON.stringify({ subs: cur.subs }));
+    await bisIndexSet(env, id, cur.subs.length, false);
+  }
+  return { pendientes: pend.length, ...(withStock.length ? await bisNotifyRestock(env, withStock, { budget }) : { enviados: 0 }) };
+}
+
+// ── La tienda regenera la disponibilidad del JSON-LD cuando el stock cruza 0 (wave 3) ──
+// repository_dispatch "stock-updated" a robingonzalez-ux/cacusa (mismo GH_TOKEN y forma que
+// "surcharge-updated"). Como mucho 1 cada 30 min (DO rateLimit, sin KV). Si cae dentro de la
+// ventana, queda una marca "pendiente" en la DO y se manda después: al abrir el panel
+// (/stock/list) o en el cron, cuando la ventana ya pasó.
+const STOCK_DISPATCH_EVERY_SEC = 1800;
+const STOCK_DISPATCH_PENDING_SEC = 3 * 86400;
+async function stockDispatchNow(env) {
+  if (!env.GH_TOKEN) return 'sin GH_TOKEN';
+  if (!(await rateLimit(env, 'ghdispatch', 'stock-updated', 1, STOCK_DISPATCH_EVERY_SEC))) {
+    await rateLimit(env, 'ghdispatch-pend', 'stock-updated', 1, STOCK_DISPATCH_PENDING_SEC, { mode: 'hit' });
+    return 'pospuesto';
+  }
+  await rateLimit(env, 'ghdispatch-pend', 'stock-updated', 1, STOCK_DISPATCH_PENDING_SEC, { mode: 'reset' });
+  const r = await fetch(`https://api.github.com/repos/${GH_OWNER}/${GH_REPO}/dispatches`, {
+    method: 'POST', headers: ghHeaders(env),
+    body: JSON.stringify({ event_type: 'stock-updated' }),
+  });
+  if (!r.ok) { console.error('repository_dispatch stock-updated:', r.status); return 'error ' + r.status; }
+  return 'enviado';
+}
+async function stockDispatchFlushPending(env) {
+  if (!env.GH_TOKEN) return 'sin GH_TOKEN';
+  // peek: allowed = sin marca pendiente.
+  if (await rateLimit(env, 'ghdispatch-pend', 'stock-updated', 1, STOCK_DISPATCH_PENDING_SEC, { mode: 'peek' })) return 'nada pendiente';
+  if (!(await rateLimit(env, 'ghdispatch', 'stock-updated', 1, STOCK_DISPATCH_EVERY_SEC, { mode: 'peek' }))) return 'todavía en la ventana';
+  return stockDispatchNow(env);
+}
+// Después de cada movimiento de stock: piezas que cruzaron 0 (en cualquier sentido).
+async function stockAfterCrossings(env, results) {
+  const up = [], down = [];
+  for (const r of results || []) {
+    if (!r || !Number.isFinite(r.before) || !Number.isFinite(r.after)) continue;
+    if (r.before <= 0 && r.after > 0) up.push(String(r.id));
+    else if (r.before > 0 && r.after <= 0) down.push(String(r.id));
+  }
+  if (!up.length && !down.length) return null;
+  const out = { up, down };
+  if (up.length) out.avisos = await bisNotifyRestock(env, up).catch((e) => ({ error: e.message }));
+  out.dispatch = await stockDispatchNow(env).catch((e) => 'error ' + e.message);
+  return out;
+}
+
+// ── Resumen de la mañana (wave 3) ────────────────────────────────────────────────────────
+// Push a las 08:03 de Ecuador (Cron Trigger aparte, "3 13 * * *") con lo que hay que hacer hoy.
+// Si no hay nada (todo en 0), no se manda. Si ese segundo cron no está, el de las 11:07 lo manda
+// (una sola vez al día: la marca vive en la DO). Todo sale de orders_cache, stock_soldout y, si
+// FB_DB_SECRET está, las reseñas sin aprobar (1 lectura de Firebase). Ninguna escritura de KV.
+const MORNING_CRON = '3 13 * * *';
+const SUMMARY_PREP_STATES = ['Nuevo', 'Confirmado', 'En proceso'];
+const SUMMARY_SOLD_DAYS = 30;
+function summaryPagoEstado(o) {
+  if (o.pagoEstado === 'pendiente' || o.pagoEstado === 'recibido' || o.pagoEstado === 'reembolsado') return o.pagoEstado;
+  if (o.pago === 'Tarjeta' || orderIsLovers(o)) return 'recibido';
+  return (o.estado || 'Nuevo') === 'Nuevo' ? 'pendiente' : 'recibido';
+}
+async function buildDailySummary(env, now = Date.now()) {
+  let orders = [];
+  try { const od = JSON.parse((await env.CACUSA_KV.get('orders_cache')) || '{}'); if (Array.isArray(od.orders)) orders = od.orders; } catch (_) {}
+  const live = orders.filter((o) => o && !o.archivado && (o.estado || 'Nuevo') !== 'Cancelado');
+  const prep = live.filter((o) => SUMMARY_PREP_STATES.includes(o.estado || 'Nuevo'));
+  const porCobrar = live.filter((o) => !orderIsLovers(o) && summaryPagoEstado(o) === 'pendiente');
+  const cotizar = live.filter((o) => o.envioPorCotizar === true);
+  const loversSinPiezas = prep.filter((o) => orderIsLovers(o) && (o.productos || []).filter((p) => p && p.id).length < 2);
+  // Agotadas que se vendieron en los últimos 30 días.
+  let soldOut = [];
+  try { soldOut = ((JSON.parse(await env.CACUSA_KV.get(STOCK_SOLDOUT_KEY)) || {}).ids || []).map(String); } catch (_) {}
+  const since = now - SUMMARY_SOLD_DAYS * 86400000;
+  const soldNames = new Map();
+  for (const o of live) {
+    const t = Date.parse(o.fecha);
+    if (!(t >= since) || summaryPagoEstado(o) === 'reembolsado') continue;
+    for (const p of o.productos || []) if (p && p.id != null && !p.isCombo) soldNames.set(String(p.id), p.name || soldNames.get(String(p.id)) || '');
+  }
+  const agotadas = soldOut.filter((id) => soldNames.has(id)).map((id) => ({ id, name: soldNames.get(id) }));
+  let resenas = null;
+  if (fbConf(env)) {
+    try {
+      const tree = await reviewsFetchTree(env);
+      resenas = 0;
+      for (const revs of Object.values(tree || {})) for (const v of Object.values(revs && typeof revs === 'object' ? revs : {})) if (v && typeof v === 'object' && v.approved === false) resenas++;
+    } catch (e) { console.error('resumen: reseñas', e.message); }
+  }
+  return {
+    preparar: prep.length,
+    porCobrar: porCobrar.length,
+    porCobrarMonto: Math.round(porCobrar.reduce((s, o) => s + (Number(o.total) || 0), 0) * 100) / 100,
+    cotizar: cotizar.length,
+    agotadas: agotadas.length,
+    agotadasNombres: agotadas.slice(0, 3).map((x) => sanitizePushText(x.name)).filter(Boolean),
+    loversSinPiezas: loversSinPiezas.length,
+    resenas,
+  };
+}
+function dailySummaryText(s) {
+  const pl = (n, a, b) => n + ' ' + (n === 1 ? a : b);
+  const parts = [];
+  if (s.preparar) parts.push(pl(s.preparar, 'pedido por preparar', 'pedidos por preparar'));
+  if (s.porCobrar) parts.push(pl(s.porCobrar, 'por cobrar', 'por cobrar') + ' ($' + s.porCobrarMonto.toFixed(2) + ')');
+  if (s.cotizar) parts.push(pl(s.cotizar, 'envío por cotizar', 'envíos por cotizar'));
+  if (s.agotadas) parts.push(pl(s.agotadas, 'agotada que se vende', 'agotadas que se venden') + (s.agotadasNombres.length ? ' (' + s.agotadasNombres.join(', ') + (s.agotadas > s.agotadasNombres.length ? '…' : '') + ')' : ''));
+  if (s.loversSinPiezas) parts.push(pl(s.loversSinPiezas, 'caja Lovers sin piezas', 'cajas Lovers sin piezas'));
+  if (s.resenas) parts.push(pl(s.resenas, 'reseña por aprobar', 'reseñas por aprobar'));
+  return parts.length ? { title: 'CACUSA · Para hoy', body: parts.join(' · ').slice(0, 230) } : null;
+}
+// dryRun: solo arma el resumen. force: no mira la marca de "ya se mandó hoy".
+async function runDailySummary(env, { dryRun = false, force = false } = {}) {
+  if (!env.CACUSA_KV) return { error: 'KV no configurado' };
+  if (!dryRun && !force && !(await rateLimit(env, 'daily-summary', 'all', 1, 20 * 3600))) return { saltado: 'ya se armó hoy' };
+  const s = await buildDailySummary(env);
+  const msg = dailySummaryText(s);
+  if (!msg) return { resumen: s, enviado: false, motivo: 'todo en 0' };
+  if (dryRun) return { resumen: s, enviado: false, mensaje: msg };
+  if (!env.VAPID_PRIVATE_KEY_JWK) return { resumen: s, enviado: false, motivo: 'VAPID_PRIVATE_KEY_JWK no configurado' };
+  const stats = await sendWebPushAll(env, { title: msg.title, body: msg.body, url: ADMIN_URL, tag: 'cacusa-resumen', urgency: 'normal' });
+  return { resumen: s, enviado: true, mensaje: msg, ...stats };
+}
+async function runMorningCron(env) {
+  try { console.log('resumen de la mañana:', JSON.stringify(await runDailySummary(env))); }
+  catch (e) { console.error('resumen de la mañana falló:', e && e.message); }
+  try { console.log('dispatch stock pendiente:', await stockDispatchFlushPending(env)); } catch (e) { console.error('dispatch pendiente:', e && e.message); }
+  try { console.log('avisos de reposición pendientes:', JSON.stringify(await bisContinuePending(env, { budget: 25 }))); }
+  catch (e) { console.error('avisos pendientes fallaron:', e && e.message); }
+}
+// POST /summary/daily (sesión) { dryRun? = true } — vista previa (o envío a mano) del resumen.
+async function handleDailySummary(body, env, origin) {
+  if (!env.CACUSA_KV) return err('KV no configurado en el Worker', 500, origin);
+  return ok({ ok: true, ...(await runDailySummary(env, { dryRun: body.dryRun !== false, force: true })) }, origin);
 }
 
 // ── Reseñas de producto vía Worker (wave 1) ─────────────────────────────────────────────
@@ -7338,10 +7765,22 @@ async function runCron(env) {
     console.log('entregado automático (USPS):', JSON.stringify(r));
   } catch (e) { used = USPS_AUTOTRACK_MAX + 2; console.error('entregado automático falló:', e && e.message); }
   const subreqMax = Math.max(0, Math.min(AUTO_MAIL_SUBREQ_MAX, CRON_SUBREQ_TOTAL - used));
+  let mailCalls = subreqMax;
   try {
     const r2 = await runAutoEmails(env, { subreqMax });
+    if (Number.isFinite(r2.llamadas)) mailCalls = r2.llamadas;
     console.log('correos automáticos:', JSON.stringify(r2));
   } catch (e) { console.error('correos automáticos fallaron:', e && e.message); }
+  // Wave 3: si el cron de la mañana no está configurado, el resumen sale en esta corrida (una vez al
+  // día: si ya salió a las 08:03, runDailySummary lo salta). Después, con lo que quede del cupo de
+  // llamadas, el aviso pospuesto a la tienda y las listas de "volvió" a medias.
+  try { console.log('resumen del día:', JSON.stringify(await runDailySummary(env))); } catch (e) { console.error('resumen del día falló:', e && e.message); }
+  try { console.log('dispatch stock pendiente:', await stockDispatchFlushPending(env)); } catch (e) { console.error('dispatch pendiente:', e && e.message); }
+  const left = CRON_SUBREQ_TOTAL - used - mailCalls - 8;
+  if (left >= 5) {
+    try { console.log('avisos de reposición pendientes:', JSON.stringify(await bisContinuePending(env, { budget: left - 3 }))); }
+    catch (e) { console.error('avisos pendientes fallaron:', e && e.message); }
+  }
 }
 
 function uspsItemDelivered(item) {
@@ -7483,7 +7922,10 @@ async function autoMailClaim(env, key) {
 
 function autoMailLegalHtml(lang, unsubUrl, postal, kind) {
   const en = lang === 'en';
-  const why = kind === 'cart'
+  const why = kind === 'bis'
+    ? (en ? 'You are receiving this email because you asked us to let you know when this piece was back at cacusabytaitus.com. We will not email you again about it.'
+          : 'Recibes este correo porque pediste que te avisáramos cuando volviera esta pieza en cacusabytaitus.com. No te volveremos a escribir por ella.')
+    : kind === 'cart'
     ? (en ? 'You are receiving this reminder because you entered your email at checkout on cacusabytaitus.com and agreed to it.'
           : 'Recibes este recordatorio porque dejaste tu correo en el checkout de cacusabytaitus.com y lo aceptaste.')
     : (en ? 'You are receiving this email because you placed an order at cacusabytaitus.com.'
