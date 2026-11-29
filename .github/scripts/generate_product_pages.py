@@ -60,14 +60,20 @@ from generate_product_schema import (  # noqa: E402
     slugify,
 )
 from generate_noscript_catalog import CATEGORY_LABELS  # noqa: E402
+from generate_product_schema import apply_sold_out, fetch_sold_out  # noqa: E402
 from store_prerender import (  # noqa: E402
     SIZES_PDP,
     accordions_html,
     category_grid_html,
     img_attrs,
+    list_grid_html,
+    og_image,
+    related_html,
     replace_grid_block,
     skeletons_html,
 )
+from site_nav import NAV_RE, render_nav  # noqa: E402
+from store_collections import COLLECTION_COPY, SLUGS as COLLECTION_SLUGS, collection_products  # noqa: E402
 from category_copy import (  # noqa: E402
     CATEGORY_INTRO_EN,
     CATEGORY_INTRO_ES,
@@ -288,6 +294,32 @@ def page_meta_fixes(html_text, og_type):
     return html_text
 
 
+def set_nav(html_text, lang, data, es_url, en_url, active):
+    """Wave 3: la navegación global de la plantilla, rearmada para ESTA página — links ES/EN a sus
+    2 URLs (sin JS el selector ya lleva a la página equivalente) y aria-current en su categoría/
+    colección."""
+    to_path = lambda u: u[len(BASE_URL):] if u.startswith(BASE_URL) else u  # noqa: E731
+    nav = render_nav(lang, "store", data, to_path(es_url), to_path(en_url), active)
+    if not NAV_RE.search(html_text):
+        raise RuntimeError("No se encontraron los marcadores SITE_NAV en la plantilla de la tienda")
+    return NAV_RE.sub(lambda _: nav, html_text, count=1)
+
+
+def set_og_image(html_text, url):
+    """og:image/twitter:image: JPEG 1200x630 si CI ya lo generó (con og:image:width/height),
+    si no la foto original (sin medidas fijas)."""
+    if not url:
+        return html_text
+    og_url, size = og_image(ROOT, url)
+    html_text = set_meta_content(html_text, "og-image", og_url)
+    html_text = set_meta_content(html_text, "tw-image", og_url)
+    if size:
+        html_text = re.sub(r'(<meta id="og-image"[^>]*>)',
+                           lambda m: m.group(1) + f'\n  <meta property="og:image:width" content="{size[0]}">'
+                           f'\n  <meta property="og:image:height" content="{size[1]}">', html_text, count=1)
+    return html_text
+
+
 def strip_page_specific_blocks(html_text):
     # El <noscript> con los 93 productos se queda solo en la tienda general: repetido
     # en cada ficha/categoría inflaba ~200 páginas con el mismo catálogo.
@@ -295,7 +327,8 @@ def strip_page_specific_blocks(html_text):
     return BASE_BREADCRUMB_RE.sub("", html_text, count=1)
 
 
-def build_product_page(base_html, p, lang, store_path, extra_levels, shipping_details, reviews_by_product, surcharges, cfg=None, wa_number=None):
+def build_product_page(base_html, p, lang, store_path, extra_levels, shipping_details, reviews_by_product, surcharges, cfg=None, wa_number=None,
+                       products=None, data=None):
     name = clean(p.get("name_en") if (lang == "en" and p.get("name_en")) else p.get("name"))
     desc = clean(p.get("description_en") if (lang == "en" and p.get("description_en")) else p.get("description"))
     url = product_page_url(p, lang, store_path)
@@ -315,7 +348,7 @@ def build_product_page(base_html, p, lang, store_path, extra_levels, shipping_de
         crumb_items.append((cat_label, cat_url[len(BASE_URL):]))
     crumb_items_ld.append((name, url))
     crumb_items.append((name, None))
-    entry = build_product_entry(p, lang, store_path, shipping_details, reviews_by_product, surcharges)
+    entry = build_product_entry(p, lang, store_path, shipping_details, reviews_by_product, surcharges, (cfg or {}).get("shipping", {}))
     graph = {
         "@context": "https://schema.org",
         "@graph": [
@@ -351,26 +384,26 @@ def build_product_page(base_html, p, lang, store_path, extra_levels, shipping_de
     html_text = set_meta_content(html_text, "og-url", url)
     html_text = set_meta_content(html_text, "og-title", title)
     html_text = set_meta_content(html_text, "og-description", desc or name or "")
-    if images:
-        html_text = set_meta_content(html_text, "og-image", images[0])
     html_text = set_meta_content(html_text, "tw-title", title)
     html_text = set_meta_content(html_text, "tw-description", desc or name or "")
-    if images:
-        html_text = set_meta_content(html_text, "tw-image", images[0])
     html_text = replace_schema_block(html_text, schema_block)
     html_text = strip_page_specific_blocks(html_text)
     html_text = page_meta_fixes(html_text, "product")
+    html_text = set_og_image(html_text, images[0] if images else None)
+    if data is not None:
+        html_text = set_nav(html_text, lang, data, es_url, en_url, "cat:" + cat if cat else "store")
     # Wave 2: en la ficha la grilla de fondo queda con esqueletos (la tapa el modal; no hace falta
     # bajar las fotos de "Más vendidos" de la plantilla).
     html_text = replace_grid_block(html_text, skeletons_html())
     html_text = insert_static_section(html_text, product_section_html(
-        p, lang, name, desc, images, crumb_items, cat_label, cat_url, surcharges, cfg or {}, wa_number))
+        p, lang, name, desc, images, crumb_items, cat_label, cat_url, surcharges, cfg or {}, wa_number, products or [], store_path))
     html_text = inject_static_var(html_text, "__CACUSA_STATIC_PRODUCT_ID", str(p.get("id")))
     html_text = fix_relative_depth(html_text, extra_levels)
     return html_text
 
 
-def product_section_html(p, lang, name, desc, images, crumb_items, cat_label, cat_url, surcharges, cfg=None, wa_number=None):
+def product_section_html(p, lang, name, desc, images, crumb_items, cat_label, cat_url, surcharges, cfg=None, wa_number=None,
+                         products=None, store_path=None):
     t = UI[lang]
     img = ""
     if images:
@@ -404,11 +437,14 @@ def product_section_html(p, lang, name, desc, images, crumb_items, cat_label, ca
         f'onclick="openModal({attr_esc(pid)})">{text_esc(t["view"])}</button>{more}</div>'
         # Wave 2: Envío y devoluciones / Materiales y cuidado / Medidas y talla (mismo texto que el modal)
         f'{accordions_html(p, cfg or {}, lang, wa_number)}'
-        f'</div></div></section>'
+        f'</div></div>'
+        # Wave 3 (SEO): 4–8 relacionadas como enlaces reales (antes solo las armaba el JS del modal)
+        f'{related_html(p, products or [], lang, surcharges, store_path or "/ui_kits/store/")}'
+        f'</section>'
     )
 
 
-def build_category_page(base_html, cat, lang, store_path, extra_levels, products, surcharges=None):
+def build_category_page(base_html, cat, lang, store_path, extra_levels, products, surcharges=None, data=None):
     key = cat.lower()
     label = category_label(cat, lang)
     desc = (CATEGORY_DESC_EN if lang == "en" else CATEGORY_DESC_ES).get(key) or (
@@ -465,22 +501,82 @@ def build_category_page(base_html, cat, lang, store_path, extra_levels, products
     html_text = set_meta_content(html_text, "og-url", url)
     html_text = set_meta_content(html_text, "og-title", title)
     html_text = set_meta_content(html_text, "og-description", desc)
-    if first_img:
-        html_text = set_meta_content(html_text, "og-image", first_img)
     html_text = set_meta_content(html_text, "tw-title", title)
     html_text = set_meta_content(html_text, "tw-description", desc)
-    if first_img:
-        html_text = set_meta_content(html_text, "tw-image", first_img)
     html_text = replace_schema_block(html_text, schema_block)
     html_text = strip_page_specific_blocks(html_text)
     html_text = page_meta_fixes(html_text, "website")
+    html_text = set_og_image(html_text, first_img)
+    if data is not None:
+        html_text = set_nav(html_text, lang, data, es_url, en_url, "cat:" + cat)
     html_text = insert_static_section(
         html_text,
         f'<section class="static-cat">{crumbs}<p class="static-cat-intro">{text_esc(intro)}</p></section>',
     )
-    # Wave 2: primera fila de ESTA categoría ya pintada (mismo marcado y orden que el JS)
+    # Wave 2/3: la grilla completa de ESTA categoría ya pintada (mismo marcado y orden que el JS)
     html_text = replace_grid_block(html_text, category_grid_html(products, cat, lang, surcharges or {}, store_path))
     html_text = inject_static_var(html_text, "__CACUSA_STATIC_CATEGORY", cat)
+    html_text = fix_relative_depth(html_text, extra_levels)
+    return html_text
+
+
+def collection_page_url(slug, lang, store_path):
+    return f"{BASE_URL}{store_path}coleccion/{slug}/"
+
+
+def build_collection_page(base_html, slug, items, lang, store_path, extra_levels, surcharges, data):
+    """Wave 3: página física de una colección (Novedades, Más vendidos, Menos de $30, Regalos,
+    Personalizables) — canonical/hreflang/H1/ItemList propios y la grilla completa como enlaces
+    reales, igual que las categorías. El JS recibe los ids en orden (__CACUSA_STATIC_COLLECTION)."""
+    copy = COLLECTION_COPY[slug][lang]
+    url = collection_page_url(slug, lang, store_path)
+    es_url = collection_page_url(slug, "es", "/ui_kits/store/")
+    en_url = collection_page_url(slug, "en", "/en/ui_kits/store/")
+    store_label = "Store" if lang == "en" else "Tienda"
+    crumbs = crumbs_html([(UI[lang]["home"], home_path(lang)), (store_label, store_path), (copy["name"], None)], lang)
+    item_list = {
+        "@context": "https://schema.org", "@type": "ItemList", "name": copy["name"],
+        "itemListElement": [
+            {"@type": "ListItem", "position": i + 1, "url": product_page_url(p, lang, store_path),
+             "name": clean(p.get("name_en") if (lang == "en" and p.get("name_en")) else p.get("name"))}
+            for i, p in enumerate(items[:30])
+        ],
+    }
+    crumbs_graph = {"@context": "https://schema.org", **breadcrumb_ld(
+        [("CACUSA", BASE_URL + home_path(lang)), (store_label, f"{BASE_URL}{store_path}"), (copy["name"], url)])}
+    schema_block = (
+        f"{SCHEMA_MARKER_START}\n"
+        f"<!-- Generado automáticamente — no editar a mano, ver .github/workflows/product-schema.yml -->\n"
+        f'<script type="application/ld+json" id="ld-storelist">{json_for_script_tag(item_list)}</script>\n'
+        f'<script type="application/ld+json" id="ld-breadcrumb">{json_for_script_tag(crumbs_graph)}</script>\n'
+        f"{SCHEMA_MARKER_END}"
+    )
+    first_img = items[0].get("imageUrl") if items else None
+    html_text = base_html
+    html_text = set_title(html_text, copy["title"])
+    html_text = set_meta_content(html_text, "meta-desc", copy["desc"])
+    html_text = set_link_href(html_text, "canonicalLink", url)
+    html_text = set_link_href(html_text, "hreflangEs", es_url)
+    html_text = set_link_href(html_text, "hreflangEn", en_url)
+    html_text = set_link_href(html_text, "hreflangDefault", es_url)
+    html_text = set_h1(html_text, copy["name"])
+    html_text = set_meta_content(html_text, "og-url", url)
+    html_text = set_meta_content(html_text, "og-title", copy["title"])
+    html_text = set_meta_content(html_text, "og-description", copy["desc"])
+    html_text = set_meta_content(html_text, "tw-title", copy["title"])
+    html_text = set_meta_content(html_text, "tw-description", copy["desc"])
+    html_text = replace_schema_block(html_text, schema_block)
+    html_text = strip_page_specific_blocks(html_text)
+    html_text = page_meta_fixes(html_text, "website")
+    html_text = set_og_image(html_text, first_img)
+    html_text = set_nav(html_text, lang, data, es_url, en_url, "col:" + slug)
+    html_text = insert_static_section(
+        html_text,
+        f'<section class="static-cat static-col">{crumbs}<p class="static-cat-intro">{text_esc(copy["intro"])}</p></section>',
+    )
+    html_text = replace_grid_block(html_text, list_grid_html(items, lang, surcharges or {}, store_path))
+    html_text = inject_static_var(html_text, "__CACUSA_STATIC_COLLECTION",
+                                  {"slug": slug, "label": copy["name"], "ids": [str(p.get("id")) for p in items]})
     html_text = fix_relative_depth(html_text, extra_levels)
     return html_text
 
@@ -511,7 +607,9 @@ def remove_stale_dirs(base_dir: Path, expected: set) -> int:
 
 def main():
     data = json.loads(PRODUCTS_JSON.read_text(encoding="utf-8"))
-    products = data.get("products", [])
+    # Wave 3: las piezas agotadas por stock del Worker (/pub/stock) cuentan como available False
+    # (JSON-LD OutOfStock, "Agotado" en la ficha, fuera de colecciones y relacionadas).
+    products = apply_sold_out(data.get("products", []), fetch_sold_out())
     categories = data.get("config", {}).get("categories", [])
     shipping_details = build_shipping_details(data.get("config", {}).get("shipping", {}))
     reviews_by_product = fetch_reviews_by_product()
@@ -531,7 +629,8 @@ def main():
         for p in products:
             slug = product_param(p, lang)
             page = build_product_page(base_html, p, lang, store_path, 2, shipping_details, reviews_by_product, surcharges,
-                                      data.get("config", {}), data.get("whatsapp") or data.get("config", {}).get("whatsapp"))
+                                      data.get("config", {}), data.get("whatsapp") or data.get("config", {}).get("whatsapp"),
+                                      products, data)
             out_path = store_root / "producto" / slug / "index.html"
             changed_any = write_if_changed(out_path, page) or changed_any
             written_dirs.add(out_path.parent)
@@ -539,14 +638,24 @@ def main():
 
         for cat in categories:
             cat_slug = slugify(cat)
-            page = build_category_page(base_html, cat, lang, store_path, 2, products, surcharges)
+            page = build_category_page(base_html, cat, lang, store_path, 2, products, surcharges, data)
             out_path = store_root / "categoria" / cat_slug / "index.html"
             changed_any = write_if_changed(out_path, page) or changed_any
             written_dirs.add(out_path.parent)
             expected_categoria.add(out_path.parent)
 
+        expected_coleccion = set()
+        for slug in COLLECTION_SLUGS:
+            items = collection_products(slug, products, data.get("config", {}), surcharges)
+            page = build_collection_page(base_html, slug, items, lang, store_path, 2, surcharges, data)
+            out_path = store_root / "coleccion" / slug / "index.html"
+            changed_any = write_if_changed(out_path, page) or changed_any
+            written_dirs.add(out_path.parent)
+            expected_coleccion.add(out_path.parent)
+
         removed = remove_stale_dirs(store_root / "producto", expected_producto)
         removed += remove_stale_dirs(store_root / "categoria", expected_categoria)
+        removed += remove_stale_dirs(store_root / "coleccion", expected_coleccion)
         changed_any = changed_any or removed > 0
 
     print(f"{len(written_dirs)} páginas estáticas generadas/verificadas ({'con cambios' if changed_any else 'sin cambios'}).")

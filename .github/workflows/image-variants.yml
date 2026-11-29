@@ -20,6 +20,7 @@ on:
 
 permissions:
   contents: write
+  actions: write  # wave 3: volver a correr product-schema.yml cuando hay og:image JPEG nuevas
 
 # Varias fotos subidas seguidas desde el panel disparan varias corridas: van de a una.
 concurrency:
@@ -41,10 +42,11 @@ jobs:
       - name: Instalar Pillow
         run: python3 -m pip install --quiet "Pillow>=10,<13"
 
-      - name: Generar variantes 320/640/960
+      - name: Generar variantes 320/640/960 y og 1200x630 (JPEG)
         run: python3 .github/scripts/generate_image_variants.py
 
       - name: Commitear si hubo cambios
+        id: commit
         run: |
           git config user.name "cacusa-bot"
           git config user.email "actions@users.noreply.github.com"
@@ -53,7 +55,8 @@ jobs:
             echo "Sin cambios."
             exit 0
           fi
-          git commit -m "Variantes responsivas de imágenes (320/640/960) [skip ci]"
+          git commit -m "Variantes responsivas de imágenes (320/640/960 + og) [skip ci]"
+          echo "changed=1" >> "$GITHUB_OUTPUT"
           # Mismo patrón que product-schema.yml: si main avanzó mientras corría (otra foto u
           # otra regeneración), rebase y reintento antes de rendirse.
           for i in 1 2 3 4 5; do
@@ -69,3 +72,12 @@ jobs:
             fi
           done
           echo "No se pudo pushear tras varios intentos — la próxima foto subida dispara una corrida nueva."
+
+      # Wave 3: las páginas físicas apuntan og:image al JPEG solo si ya existe — se regeneran ahora
+      # (los commits del bot no disparan product-schema.yml; workflow_dispatch con GITHUB_TOKEN sí).
+      - name: Regenerar páginas (og:image JPEG)
+        if: steps.commit.outputs.changed == '1'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run product-schema.yml --ref main

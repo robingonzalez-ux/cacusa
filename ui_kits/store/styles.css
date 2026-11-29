@@ -975,3 +975,8 @@ a.cat-tile{display:block;text-decoration:none;color:inherit;background:var(--pin
 @media(max-width:768px){.static-cat-intro.clamp+.static-cat-more{right:16px}}
 /* Popup 10%: enlace a la política de privacidad */
 .vig-fine a{color:inherit;text-decoration:underline}
+/* Wave 3: relacionadas horneadas en la ficha estática (enlaces reales, mismo estilo que el modal) */
+.static-related{margin-top:32px;padding-top:24px;border-top:1.5px solid var(--pink-pale)}
+.static-related-h{font-family:var(--fu);font-size:11px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;color:var(--ink-muted);margin:0 0 16px}
+.static-related .related-card{text-decoration:none;color:inherit}
+@media(max-width:600px){.static-related .related-grid{grid-template-columns:repeat(2,1fr)}}

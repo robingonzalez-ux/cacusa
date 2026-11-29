@@ -53,6 +53,10 @@ on:
       - ".github/scripts/generate_*.py"
       - ".github/scripts/category_copy.py"
       - ".github/scripts/store_prerender.py"
+      # Wave 3: navegación global y colecciones
+      - ".github/scripts/site_nav.py"
+      - ".github/scripts/site_nav.css"
+      - ".github/scripts/store_collections.py"
   workflow_dispatch: {}
   # Auditoría SEO externa (20 sep): el recargo del 4% con tarjeta vive en
   # Cloudflare KV, no en data/products.json — prender/apagarlo desde el panel
@@ -61,8 +65,12 @@ on:
   # commit de catálogo. admin-worker.js dispara este evento (repository_dispatch,
   # mismo patrón ya usado por tiktok-bulk-export.yml) cada vez que se guarda un
   # cambio real de recargos.
+  #
+  # Wave 3: lo mismo con el stock (también vive en KV): admin-worker.js dispara `stock-updated`
+  # (con debounce) cuando una pieza se agota o vuelve, así el JSON-LD pasa a OutOfStock/InStock y
+  # la pieza sale/entra de las colecciones sin esperar un cambio de catálogo.
   repository_dispatch:
-    types: [surcharge-updated]
+    types: [surcharge-updated, stock-updated]
 
 permissions:
   contents: write
@@ -87,6 +95,11 @@ jobs:
       - name: Versionar app.js y styles.css
         run: python3 .github/scripts/bump_asset_versions.py
 
+      # Wave 3: menú global (colecciones + categorías agrupadas) en landing, Lovers, guías y las 2
+      # plantillas — antes de copiar las plantillas a las páginas físicas.
+      - name: Navegación global
+        run: python3 .github/scripts/site_nav.py
+
       - name: Generar JSON-LD estático
         run: python3 .github/scripts/generate_product_schema.py
 
@@ -99,8 +112,13 @@ jobs:
       - name: Regenerar datos numéricos de llms.txt
         run: python3 .github/scripts/generate_llms_facts.py
 
-      - name: Generar páginas estáticas por producto/categoría
+      - name: Generar páginas estáticas por producto/categoría/colección
         run: python3 .github/scripts/generate_product_pages.py
+
+      # Las guías EN llevan el menú en inglés (render_nav): se regeneran acá porque los commits de
+      # este bot no disparan en-guides.yml.
+      - name: Guías en inglés
+        run: python3 .github/scripts/generate_en_guides.py
 
       - name: Commitear si hubo cambios
         id: commit
@@ -113,7 +131,13 @@ jobs:
                   index.html en/index.html \
                   ui_kits/store/app.js en/ui_kits/store/app.js \
                   ui_kits/store/producto en/ui_kits/store/producto \
-                  ui_kits/store/categoria en/ui_kits/store/categoria
+                  ui_kits/store/categoria en/ui_kits/store/categoria \
+                  ui_kits/store/coleccion en/ui_kits/store/coleccion \
+                  cacusa-lovers.html en/cacusa-lovers.html \
+                  guias.html guia-tallas.html guia-regalos.html cuidados.html significado-piedras.html \
+                  como-combinar-joyas.html regalos-hombre-y-joyeria-religiosa.html envios.html devoluciones.html \
+                  en/guias.html en/guia-tallas.html en/guia-regalos.html en/cuidados.html en/significado-piedras.html \
+                  en/como-combinar-joyas.html en/regalos-hombre-y-joyeria-religiosa.html en/envios.html en/devoluciones.html
           if git diff --cached --quiet; then
             echo "Sin cambios."
             exit 0
@@ -145,4 +169,5 @@ jobs:
       - name: Avisar a Bing (IndexNow)
         if: steps.commit.outputs.changed == '1'
         continue-on-error: true
-        run: python3 .github/scripts/indexnow_ping.py
+        # Wave 3: solo las URLs con lastmod nuevo (sitemap con hash por URL), no las ~240 cada vez.
+        run: python3 .github/scripts/indexnow_ping.py --changed --ref HEAD~1
