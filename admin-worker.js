@@ -120,6 +120,9 @@
  * cartremsent:<email> (TTL 7 días); en los pedidos: entregadoAt/entregadoFuente/reviewReqAt.
  * Wave 2: la misma corrida revisa antes en USPS hasta 10 pedidos "Enviado" (runAutoDelivered)
  * y pasa a "Entregado" los que USPS ya dio por entregados. Llave nueva: uspsautotrack:v1.
+ * Wave 3: segundo Cron Trigger "3 13 * * *" (08:03 en Ecuador) → push "Para hoy" (runMorningCron).
+ * Sin él, el resumen sale en la corrida de las 11:07. Llaves nuevas: crm:<id> (notas de clientas),
+ * admin_reorder (punto de reposición), bis:<productId> + bis_index (avísame cuando vuelva).
  */
 
 const GH_OWNER  = 'robingonzalez-ux';
