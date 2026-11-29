@@ -34,9 +34,13 @@ IMAGES = ROOT / "ui_kits" / "store" / "images"
 WIDTHS = (320, 640, 960)
 QUALITY = 78
 VARIANT_RE = re.compile(r"-(?:320|640|960)\.webp$", re.I)
-OG_RE = re.compile(r"-og\.jpg$", re.I)
+OG_RE = re.compile(r"-(?:og|tt)\.jpg$", re.I)
 OG_SIZE = (1200, 630)
 OG_QUALITY = 84
+# TikTok Shop (carga masiva): JPG cuadrado 1000x1000, la foto entera sobre blanco. TikTok no
+# acepta WebP como foto de producto; mínimo 600x600, recomendado 1:1.
+TT_SIZE = 1000
+TT_QUALITY = 88
 ORIG_EXT = {".webp", ".jpg", ".jpeg", ".png"}
 
 
@@ -46,6 +50,23 @@ def variant_path(orig: Path, w: int) -> Path:
 
 def og_path(orig: Path) -> Path:
     return orig.with_name(f"{orig.stem}-og.jpg")
+
+
+def tt_path(orig: Path) -> Path:
+    return orig.with_name(f"{orig.stem}-tt.jpg")
+
+
+def make_tt(im, Image):
+    """1000x1000: la foto entera (contain) centrada sobre blanco, con un margen. Sin alfa."""
+    S = TT_SIZE
+    src = im.convert("RGBA")
+    flat = Image.new("RGB", src.size, (255, 255, 255))
+    flat.paste(src, mask=src.split()[3])
+    fit = min((S - 40) / flat.width, (S - 40) / flat.height)
+    fg = flat.resize((max(1, round(flat.width * fit)), max(1, round(flat.height * fit))), Image.LANCZOS)
+    out = Image.new("RGB", (S, S), (255, 255, 255))
+    out.paste(fg, ((S - fg.width) // 2, (S - fg.height) // 2))
+    return out
 
 
 def make_og(im, Image, ImageFilter):
@@ -84,7 +105,7 @@ def main():
     origs = originals()
     expected = set()
     for orig in origs:
-        targets = [(w, variant_path(orig, w)) for w in WIDTHS] + [("og", og_path(orig))]
+        targets = [(w, variant_path(orig, w)) for w in WIDTHS] + [("og", og_path(orig)), ("tt", tt_path(orig))]
         expected.update(t for _, t in targets)
         todo = [(w, t) for w, t in targets if not t.exists()]
         if not todo:
@@ -100,6 +121,11 @@ def main():
                     im = im.convert("RGBA" if "A" in im.getbands() else "RGB")
                 for w, target in todo:
                     tmp = target.with_name(target.name + ".tmp")
+                    if w == "tt":
+                        make_tt(im, Image).save(tmp, "JPEG", quality=TT_QUALITY, optimize=True, progressive=True)
+                        tmp.replace(target)
+                        written += 1
+                        continue
                     if w == "og":
                         make_og(im, Image, ImageFilter).save(tmp, "JPEG", quality=OG_QUALITY, optimize=True, progressive=True)
                         tmp.replace(target)
@@ -119,7 +145,7 @@ def main():
             failed += 1
             print(f"Aviso: no se pudo procesar {orig.name}: {e}")
     # Variantes huérfanas (la original ya no existe)
-    for p in sorted(list(IMAGES.glob("*.webp")) + list(IMAGES.glob("*-og.jpg"))) if IMAGES.exists() else []:
+    for p in sorted(list(IMAGES.glob("*.webp")) + list(IMAGES.glob("*-og.jpg")) + list(IMAGES.glob("*-tt.jpg"))) if IMAGES.exists() else []:
         if (VARIANT_RE.search(p.name) or OG_RE.search(p.name)) and p not in expected:
             if not check:
                 p.unlink()

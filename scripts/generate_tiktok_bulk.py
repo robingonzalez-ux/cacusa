@@ -15,6 +15,8 @@ import os
 import re
 import sys
 import unicodedata
+import urllib.error
+import urllib.request
 from datetime import datetime, timezone
 
 if hasattr(sys.stdout, 'reconfigure'):
@@ -26,6 +28,42 @@ PRODUCTS_PATH = os.path.join(REPO_ROOT, 'data', 'products.json')
 LOG_PATH = os.path.join(REPO_ROOT, 'data', 'tiktok_export_log.json')
 TEMPLATE_PATH = os.path.join(REPO_ROOT, 'data', 'tiktok_template.xlsx')
 EXPORTS_DIR = os.path.join(REPO_ROOT, 'exports')
+IMAGES_DIR = os.path.join(REPO_ROOT, 'ui_kits', 'store', 'images')
+SITE_IMAGES_PREFIX = 'https://cacusabytaitus.com/ui_kits/store/images/'
+STOCK_URL = 'https://cacusa-admin.facturacioncacusa.workers.dev/pub/stock'
+CI_USER_AGENT = 'Mozilla/5.0 (compatible; cacusa-ci/1.0; +https://cacusabytaitus.com)'
+
+
+def tiktok_image(url):
+    """TikTok Shop no acepta WebP como foto de producto: usa el JPG cuadrado <nombre>-tt.jpg
+    que genera .github/scripts/generate_image_variants.py, si ya existe en el repo. Si no,
+    devuelve None (la foto se omite y se avisa) para no mandar una URL que TikTok rechaza."""
+    if not url:
+        return None
+    if url.startswith(SITE_IMAGES_PREFIX):
+        name = url[len(SITE_IMAGES_PREFIX):].split('?')[0]
+        stem, ext = os.path.splitext(name)
+        if ext.lower() in ('.jpg', '.jpeg', '.png') and os.path.exists(os.path.join(IMAGES_DIR, name)):
+            return url
+        tt = f'{stem}-tt.jpg'
+        if os.path.exists(os.path.join(IMAGES_DIR, tt)):
+            return SITE_IMAGES_PREFIX + tt
+        return None
+    return url if re.search(r'\.(jpe?g|png)(\?|$)', url, re.I) else None
+
+
+def fetch_sold_out():
+    """Ids agotados por stock (GET /pub/stock → {soldOut:[ids]}). Best-effort."""
+    try:
+        req = urllib.request.Request(STOCK_URL, method='GET', headers={
+            'Origin': 'https://cacusabytaitus.com', 'User-Agent': CI_USER_AGENT})
+        with urllib.request.urlopen(req, timeout=10) as r:
+            data = json.loads(r.read().decode('utf-8'))
+        sold = data.get('soldOut') if isinstance(data, dict) else None
+        return {str(x) for x in sold} if isinstance(sold, list) else set()
+    except (urllib.error.URLError, TimeoutError, ValueError) as e:
+        print(f'Aviso: /pub/stock no respondió ({e}) — no se filtran agotados.')
+        return set()
 
 # ── openpyxl no lee bien los colores invalidos que trae la plantilla de TikTok ──
 import openpyxl.styles.colors as colors_mod
@@ -158,10 +196,12 @@ def build_row(p):
     if not category_text:
         return None, f"Categoria CACUSA desconocida: {p.get('category')!r}"
 
-    images = [p.get('imageUrl')] + list(p.get('images') or [])
+    raw = [p.get('imageUrl')] + list(p.get('images') or [])
+    raw = [u for u in raw if u]
+    images = [tiktok_image(u) for u in raw]
     images = [u for u in images if u][:9]
     if not images:
-        return None, 'Sin fotos'
+        return None, ('Sin fotos en JPG todavía (se generan en el workflow de variantes)' if raw else 'Sin fotos')
 
     material = pick_material(p.get('material'), category_text)
     description = (p.get('description_en') or p.get('description') or '').strip()
@@ -200,24 +240,56 @@ def build_row(p):
     return cells, None
 
 
+def write_sheet(rows, out_path):
+    wb = openpyxl.load_workbook(TEMPLATE_PATH, data_only=False)
+    ws = wb['Template']
+    start_row = 6
+    for i, cells in enumerate(rows):
+        r = start_row + i
+        for c, v in cells.items():
+            ws.cell(row=r, column=c).value = v
+    os.makedirs(EXPORTS_DIR, exist_ok=True)
+    wb.save(out_path)
+
+
 def main():
     products = load_products()
     log = load_log()
 
+    sold_out = fetch_sold_out()
     to_export = []
+    full = []
     skipped = []
     for p in products:
-        if not p.get('available', True):
+        if not p.get('available', True) or str(p.get('id')) in sold_out:
             continue
         h = content_hash(p)
-        prev = log.get(str(p['id']))
-        if prev and prev.get('hash') == h:
-            continue  # sin cambios desde la ultima exportacion
         cells, reason = build_row(p)
         if cells is None:
             skipped.append((p.get('name'), reason))
             continue
+        full.append((p, h, cells))
+        prev = log.get(str(p['id']))
+        if prev and prev.get('hash') == h and prev.get('img') == cells.get(COL['main_image']):
+            continue  # sin cambios desde la ultima exportacion
         to_export.append((p, h, cells))
+
+    # Catálogo completo (todas las piezas disponibles) en exports/tiktok_bulk_full.xlsx — solo se
+    # reescribe si cambió su contenido, para no comitear un binario nuevo cada noche.
+    full_hash = hashlib.sha256(json.dumps(
+        [sorted((str(k), str(v)) for k, v in c.items()) for _, _, c in full], ensure_ascii=False
+    ).encode('utf-8')).hexdigest()[:16]
+    full_path = os.path.join(EXPORTS_DIR, 'tiktok_bulk_full.xlsx')
+    meta = log.get('_meta') or {}
+    if full and (meta.get('fullHash') != full_hash or not os.path.exists(full_path)):
+        write_sheet([c for _, _, c in full], full_path)
+        meta['fullHash'] = full_hash
+        meta['fullCount'] = len(full)
+        meta['fullGeneratedAt'] = datetime.now(timezone.utc).isoformat()
+        log['_meta'] = meta
+        with open(LOG_PATH, 'w', encoding='utf-8') as f:
+            json.dump(log, f, indent=2, ensure_ascii=False)
+        print(f'Catálogo completo: {full_path} ({len(full)} productos)')
 
     if skipped:
         print('Omitidos (revisar manualmente):')
@@ -228,22 +300,14 @@ def main():
         print('Sin productos nuevos o modificados. No se genera archivo.')
         return 0
 
-    wb = openpyxl.load_workbook(TEMPLATE_PATH, data_only=False)
-    ws = wb['Template']
-    start_row = 6
-    for i, (p, h, cells) in enumerate(to_export):
-        r = start_row + i
-        for c, v in cells.items():
-            ws.cell(row=r, column=c).value = v
-
-    os.makedirs(EXPORTS_DIR, exist_ok=True)
     out_path = os.path.join(EXPORTS_DIR, 'tiktok_bulk_latest.xlsx')
-    wb.save(out_path)
+    write_sheet([c for _, _, c in to_export], out_path)
 
     now = datetime.now(timezone.utc).isoformat()
-    for p, h, _ in to_export:
-        log[str(p['id'])] = {'hash': h, 'exportedAt': now}
+    for p, h, cells in to_export:
+        log[str(p['id'])] = {'hash': h, 'exportedAt': now, 'img': cells.get(COL['main_image'])}
     log['_meta'] = {
+        **(log.get('_meta') or {}),
         'lastGeneratedAt': now,
         'lastCount': len(to_export),
         'lastProducts': [f"CACUSA-{p['id']}: {p.get('name')}" for p, _, _ in to_export],
