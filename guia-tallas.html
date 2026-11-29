@@ -73,6 +73,27 @@ header::before{content:'';position:absolute;top:-100px;right:-100px;width:420px;
 .sec ol{counter-reset:step}
 .sec ol li::before{content:counter(step);position:absolute;left:0;top:6px;width:22px;height:22px;border-radius:50%;background:var(--pink-pale);color:var(--pink);font-weight:700;font-size:12px;display:flex;align-items:center;justify-content:center}
 .sec ol li:last-child{border-bottom:none}
+/* Wave 3: medidor de talla de anillo */
+.rs{margin-top:14px;border:1.5px solid var(--ink-light);border-radius:18px;padding:18px;background:#fff}
+.rs-tabs{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px}
+.rs-tabs [role=tab]{min-height:44px;padding:0 16px;border-radius:999px;border:1.5px solid var(--ink-light);background:#fff;color:var(--ink);font-family:var(--fu);font-size:14px;cursor:pointer}
+.rs-tabs [role=tab][aria-selected=true]{background:var(--pink-deep,#C0336E);border-color:var(--pink-deep,#C0336E);color:#fff;font-weight:600}
+.rs-step{font-size:14.5px;margin:10px 0}
+.rs-stage{display:flex;align-items:center;justify-content:center;min-height:120px;overflow:hidden;padding:10px 0}
+.rs-stage--ring{min-height:150px}
+.rs-card{box-sizing:border-box;flex:0 0 auto;border:2px dashed var(--ink);border-radius:12px;background:linear-gradient(135deg,#FCE8F3,#EEE4FA)}
+.rs-ring{box-sizing:border-box;border:3px solid var(--pink-deep,#C0336E);border-radius:50%;box-shadow:0 0 0 6px rgba(238,111,168,.15)}
+.rs-label{display:block;font-family:var(--fu);font-size:12.5px;font-weight:700;letter-spacing:.04em;color:var(--ink);margin:10px 0 4px}
+.rs-range{width:100%;min-height:44px;accent-color:#C0336E}
+.rs-input{min-height:44px;padding:0 14px;border:1.5px solid var(--ink-light);border-radius:12px;font-family:var(--fu);font-size:16px;color:var(--ink);background:#fff;max-width:100%}
+.rs-row{display:flex;gap:8px;flex-wrap:wrap}
+.rs-row .rs-input{flex:1 1 140px}
+.rs-btn{min-height:44px;padding:0 20px;border:0;border-radius:999px;background:var(--pink-deep,#C0336E);color:#fff;font-family:var(--fu);font-size:14px;font-weight:600;cursor:pointer}
+.rs-out{margin-top:16px;padding:14px 16px;border-radius:14px;background:var(--pink-pale);font-family:var(--fu);color:var(--ink);min-height:56px}
+.rs-out:empty{display:none}
+.rs-out strong{display:block;font-size:18px;margin-bottom:4px}
+.rs-out p{margin:4px 0 0;font-size:14px}
+.rs-note{font-size:13px;margin-top:12px}
 .callout{background:var(--pink-pale);border-left:4px solid var(--pink);border-radius:12px;padding:18px 22px;margin:6px 0 4px}
 .callout strong{color:var(--ink)}
 .tbl-wrap{overflow-x:auto;margin:14px 0 6px;border-radius:14px;border:1.5px solid var(--ink-light)}
@@ -175,22 +196,55 @@ footer::before{content:'';position:absolute;inset:0;z-index:-1;background:linear
     <div class="sec">
       <h2><span class="dot"></span><span data-i18n="gt.sec3H2">Tabla de conversión de tallas de anillo</span></h2>
       <div class="tbl-wrap">
-        <table>
-          <thead><tr><th scope="col" data-i18n="gt.thUs">Talla US</th><th scope="col" data-i18n="gt.thDiam">Diámetro interior (mm)</th><th scope="col" data-i18n="gt.thCirc">Circunferencia (mm)</th></tr></thead>
+        <table id="ringTable">
+          <thead><tr><th scope="col" data-i18n="gt.thUs">Talla US</th><th scope="col" data-i18n="gt.thDiam">Diámetro interior (mm)</th><th scope="col" data-i18n="gt.thCirc">Circunferencia (mm)</th><th scope="col" data-i18n="gt.thEc">Talla Ecuador (aprox.)</th></tr></thead>
           <tbody>
-            <tr><td>5</td><td>15.7</td><td>49.3</td></tr>
-            <tr><td>5.5</td><td>16.1</td><td>50.6</td></tr>
-            <tr><td>6</td><td>16.5</td><td>51.9</td></tr>
-            <tr><td>6.5</td><td>16.9</td><td>53.1</td></tr>
-            <tr><td>7</td><td>17.3</td><td>54.4</td></tr>
-            <tr><td>7.5</td><td>17.7</td><td>55.7</td></tr>
-            <tr><td>8</td><td>18.1</td><td>56.9</td></tr>
-            <tr><td>8.5</td><td>18.5</td><td>58.2</td></tr>
-            <tr><td>9</td><td>18.9</td><td>59.5</td></tr>
+            <tr><td>5</td><td>15.7</td><td>49.3</td><td>9</td></tr>
+            <tr><td>5.5</td><td>16.1</td><td>50.6</td><td>11</td></tr>
+            <tr><td>6</td><td>16.5</td><td>51.9</td><td>12</td></tr>
+            <tr><td>6.5</td><td>16.9</td><td>53.1</td><td>13</td></tr>
+            <tr><td>7</td><td>17.3</td><td>54.4</td><td>14</td></tr>
+            <tr><td>7.5</td><td>17.7</td><td>55.7</td><td>16</td></tr>
+            <tr><td>8</td><td>18.1</td><td>56.9</td><td>17</td></tr>
+            <tr><td>8.5</td><td>18.5</td><td>58.2</td><td>18</td></tr>
+            <tr><td>9</td><td>18.9</td><td>59.5</td><td>20</td></tr>
           </tbody>
         </table>
       </div>
       <p data-i18n="gt.sec3Note">Valores de referencia aproximados. Si tu medida queda entre dos tallas, o tienes dudas, escríbenos por WhatsApp y te ayudamos.</p>
+    </div>
+
+
+    <div class="sec" id="medidor">
+      <h2><span class="dot"></span><span id="rsH2" data-i18n="rs.h2">Medidor de talla de anillo</span></h2>
+      <p data-i18n="rs.intro">Encuentra tu talla sin salir de casa: mide en la pantalla un anillo que ya te quede bien, o escribe la medida de tu dedo. Te mostramos la talla US y la de Ecuador con la tabla de arriba.</p>
+      <p id="ringSizerNoJs" data-i18n="rs.nojs">Para usar el medidor activa JavaScript; mientras tanto puedes medir con los métodos de arriba y comparar con la tabla.</p>
+      <div class="rs" id="ringSizer" hidden>
+        <div class="rs-tabs" role="tablist" aria-labelledby="rsH2">
+          <button type="button" role="tab" id="rsTabScreen" aria-controls="rsPanelScreen" aria-selected="true"><span data-i18n="rs.tabScreen">Con un anillo en pantalla</span></button>
+          <button type="button" role="tab" id="rsTabMm" aria-controls="rsPanelMm" aria-selected="false" tabindex="-1"><span data-i18n="rs.tabMm">Con la medida del dedo</span></button>
+        </div>
+        <div class="rs-panel" id="rsPanelScreen" role="tabpanel" aria-labelledby="rsTabScreen">
+          <p class="rs-step" data-i18n="rs.step1"><b>1. Calibra tu pantalla:</b> apoya una tarjeta (de crédito, débito o de identidad) sobre el rectángulo y mueve el control hasta que tenga el mismo ancho.</p>
+          <div class="rs-stage"><div class="rs-card" aria-hidden="true"></div></div>
+          <label class="rs-label" for="rsCard" data-i18n="rs.cardLabel">Ancho de la tarjeta</label>
+          <input class="rs-range" id="rsCard" type="range" min="160" max="560" step="1" value="323">
+          <p class="rs-step" data-i18n="rs.step2"><b>2. Mide tu anillo:</b> pon un anillo que ya te quede bien sobre el círculo y ajústalo hasta que el círculo toque el borde interior.</p>
+          <div class="rs-stage rs-stage--ring"><div class="rs-ring" aria-hidden="true"></div></div>
+          <label class="rs-label" for="rsRing" data-i18n="rs.ringLabel">Diámetro interior del anillo</label>
+          <input class="rs-range" id="rsRing" type="range" min="140" max="210" step="1" value="173">
+        </div>
+        <div class="rs-panel" id="rsPanelMm" role="tabpanel" aria-labelledby="rsTabMm" hidden>
+          <form class="rs-form">
+            <label class="rs-label" for="rsKind" data-i18n="rs.kindLabel">Qué mediste</label>
+            <select class="rs-input" id="rsKind"><option value="circ" data-i18n="rs.kindCirc">Circunferencia del dedo (mm)</option><option value="diam" data-i18n="rs.kindDiam">Diámetro interior de un anillo (mm)</option></select>
+            <label class="rs-label" for="rsMm" data-i18n="rs.mmLabel">Medida en milímetros</label>
+            <div class="rs-row"><input class="rs-input" id="rsMm" type="text" inputmode="decimal" autocomplete="off" placeholder="54"><button type="submit" class="rs-btn" data-i18n="rs.calc">Ver mi talla</button></div>
+          </form>
+        </div>
+        <div class="rs-out" role="status" aria-live="polite"></div>
+        <p class="rs-note" data-i18n="rs.note">Es una guía aproximada: el brillo y el zoom de la pantalla no afectan, pero la calibración sí. Si tienes dudas, escríbenos por WhatsApp antes de pedir.</p>
+      </div>
     </div>
 
     <div class="sec">
@@ -281,6 +335,18 @@ const I18N_EN = {
   'gt.ringsLink':'Shop all rings →',
   'gt.chainsLink':'Shop chains and necklaces →',
   'gt.storeLink':'Browse the full store →',
+  'gt.thEc':'Ecuador size (approx.)',
+  'rs.h2':'Ring size finder',
+  'rs.intro':"Find your size from home: measure a ring that already fits you on the screen, or type in your finger measurement. We'll show you the US and Ecuador size using the table above.",
+  'rs.nojs':'Turn on JavaScript to use the finder; in the meantime, measure with the methods above and compare with the table.',
+  'rs.tabScreen':'With a ring on screen','rs.tabMm':'With your finger measurement',
+  'rs.step1':'<b>1. Calibrate your screen:</b> hold a card (credit, debit or ID) against the rectangle and move the slider until it\'s the same width.',
+  'rs.cardLabel':'Card width',
+  'rs.step2':'<b>2. Measure your ring:</b> place a ring that already fits you on the circle and adjust until the circle touches its inner edge.',
+  'rs.ringLabel':'Inner diameter of the ring',
+  'rs.kindLabel':'What did you measure?','rs.kindCirc':'Finger circumference (mm)','rs.kindDiam':'Inner diameter of a ring (mm)',
+  'rs.mmLabel':'Measurement in millimeters','rs.calc':'Find my size',
+  'rs.note':"This is an approximate guide: screen brightness and zoom don't matter, but calibration does. If in doubt, message us on WhatsApp before you order.",
   'gt.moreGuides':'See all guides →'
 };
 (async function(){
@@ -310,5 +376,6 @@ const I18N_EN = {
 })();
 window.cacusaLang=l=>{try{localStorage.setItem('cacusa-lang',l);}catch(e){}location.href=l==='en'?'/en/guia-tallas.html':'/guia-tallas.html';};
 </script>
+<script src="/assets/ring-sizer.js" defer></script>
 </body>
 </html>

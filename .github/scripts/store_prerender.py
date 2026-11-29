@@ -495,6 +495,9 @@ def accordions_html(p, cfg, lang, wa_number="17867375336"):
         size.append("<p>You'll find this piece's measurements in its description.</p>" if en else "<p>Las medidas de esta pieza están en su descripción.</p>")
     guide = (("Ring size guide" if en else "Guía de tallas de anillos") if is_ring(p) else ("Size and length guide" if en else "Guía de tallas y largos"))
     size.append(f'<p><a href="{pre}guia-tallas.html">{guide}</a></p>')
+    if is_ring(p):  # Wave 3: medidor interactivo (= _accSizeHtml de app.js)
+        size.append(f'<p><a class="acc-sizer" href="{pre}guia-tallas.html#medidor">'
+                    f'{"Find your ring size with our size finder →" if en else "Encuentra tu talla con nuestro medidor →"}</a></p>')
     num = re.sub(r"\D", "", str(wa_number or "")) or "17867375336"
     name = p.get("name_en") if (en and p.get("name_en")) else p.get("name")
     from urllib.parse import quote
