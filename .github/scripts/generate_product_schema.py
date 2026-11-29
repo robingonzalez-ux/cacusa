@@ -19,6 +19,7 @@ import json
 import re
 import sys
 import unicodedata
+from datetime import date
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -29,6 +30,8 @@ BASE_URL = "https://cacusabytaitus.com"
 REVIEWS_URL = "https://cacusa-pos-default-rtdb.firebaseio.com/cacusa_reviews.json"
 SURCHARGES_URL = "https://cacusa-admin.facturacioncacusa.workers.dev/pub/surcharges"
 PUB_REVIEWS_URL = "https://cacusa-admin.facturacioncacusa.workers.dev/pub/reviews"
+STOCK_URL = "https://cacusa-admin.facturacioncacusa.workers.dev/pub/stock"
+ORG_ID = f"{BASE_URL}/#organization"
 CI_USER_AGENT = "Mozilla/5.0 (compatible; cacusa-ci/1.0; +https://cacusabytaitus.com)"
 
 MARKER_START = "<!-- STATIC_PRODUCT_SCHEMA:START -->"
@@ -47,8 +50,18 @@ TARGETS = [
 # Los valores por defecto (si config.shipping no trajera algún campo) son los
 # mismos que ya usa el sitio: 5-10 días de preparación, 1-2 de tránsito en
 # Ecuador, 2-5 en Estados Unidos.
-def build_shipping_details(shipping_cfg):
-    rate = {"@type": "MonetaryAmount", "value": f"{float(shipping_cfg.get('cost', 10)):.2f}", "currency": "USD"}
+FREE_SHIPPING_THRESHOLD = [90.0]  # lo actualiza build_shipping_details() con config.shipping.freeThreshold
+
+
+def build_shipping_details(shipping_cfg, free=False):
+    """free=True: la misma política con shippingRate 0 (wave 3: una pieza que sola ya supera el
+    umbral de envío gratis — config.shipping.freeThreshold — se envía gratis)."""
+    try:
+        FREE_SHIPPING_THRESHOLD[0] = float(shipping_cfg.get("freeThreshold", 90))
+    except (TypeError, ValueError):
+        FREE_SHIPPING_THRESHOLD[0] = 90.0
+    cost = 0.0 if free else float(shipping_cfg.get('cost', 10))
+    rate = {"@type": "MonetaryAmount", "value": f"{cost:.2f}", "currency": "USD"}
     handling = {
         "@type": "QuantitativeValue",
         "minValue": int(shipping_cfg.get("handlingDaysMin", 5)),
@@ -235,6 +248,39 @@ def fetch_surcharges():
         return {}
 
 
+def fetch_sold_out():
+    """Wave 3: el stock vive en el Worker (KV), no en products.json — antes el JSON-LD publicaba
+    InStock para una pieza agotada por stock. GET /pub/stock devuelve {soldOut:[ids]} (solo ids,
+    nunca cantidades), mismo patrón/User-Agent que /pub/surcharges. Best-effort: si no responde,
+    se usa solo available del catálogo (como antes)."""
+    try:
+        req = urllib.request.Request(STOCK_URL, method="GET", headers={"Origin": BASE_URL, "User-Agent": CI_USER_AGENT})
+        with urllib.request.urlopen(req, timeout=10) as r:
+            data = json.loads(r.read().decode("utf-8"))
+        sold = data.get("soldOut") if isinstance(data, dict) else None
+        if not isinstance(sold, list):
+            print("Aviso: /pub/stock con forma inesperada — se usa solo available del catálogo.")
+            return set()
+        return {str(x) for x in sold}
+    except (urllib.error.URLError, TimeoutError, ValueError) as e:
+        print(f"Aviso: /pub/stock no respondió ({e}) — se usa solo available del catálogo.")
+        return set()
+
+
+def apply_sold_out(products, sold_out):
+    """Copia de la lista con available False en los ids agotados por stock (como _applySoldOut del JS)."""
+    if not sold_out:
+        return products
+    return [({**p, "available": False} if str(p.get("id")) in sold_out else p) for p in products]
+
+
+def price_valid_until(today=None):
+    """31 dic del año siguiente: estable (no cambia el JSON-LD de 200 páginas cada día) y siempre
+    en el futuro. Los precios reales se vuelven a publicar en cada cambio de catálogo."""
+    today = today or date.today()
+    return f"{today.year + 1}-12-31"
+
+
 def js_round2(x):
     """Replica Math.round(x*100)/100 de JS (redondeo half-up), no el round() de Python
     (banker's rounding) — tienen que dar exactamente el mismo centavo que ve la clienta."""
@@ -290,10 +336,17 @@ def category_page_url(cat, lang, store_path):
     return f"{BASE_URL}{store_path}categoria/{slugify(cat)}/"
 
 
-def build_product_entry(p, lang, store_path, shipping_details, reviews_by_product, surcharges):
+def build_product_entry(p, lang, store_path, shipping_details, reviews_by_product, surcharges, shipping_cfg=None):
     name = " ".join(str((p.get("name_en") if (lang == "en" and p.get("name_en")) else p.get("name")) or "").split())
     desc = p.get("description_en") if (lang == "en" and p.get("description_en")) else p.get("description")
     url = product_page_url(p, lang, store_path)
+    price = priced(p, surcharges)
+    try:
+        free = shipping_cfg is not None and float(price) >= FREE_SHIPPING_THRESHOLD[0]
+    except (TypeError, ValueError):
+        free = False
+    if free:
+        shipping_details = build_shipping_details(shipping_cfg, free=True)
     entry = {
         "@type": "Product",
         "name": name or "",
@@ -304,9 +357,12 @@ def build_product_entry(p, lang, store_path, shipping_details, reviews_by_produc
         "offers": {
             "@type": "Offer",
             "priceCurrency": "USD",
-            "price": str(priced(p, surcharges)),
+            "price": str(price),
+            "priceValidUntil": price_valid_until(),
+            "itemCondition": "https://schema.org/NewCondition",
             "availability": ("https://schema.org/OutOfStock" if p.get("available") is False else "https://schema.org/InStock"),
             "url": url,
+            "seller": {"@type": "Organization", "@id": ORG_ID, "name": "CACUSA by Taitus"},
             "shippingDetails": shipping_details,
             "hasMerchantReturnPolicy": RETURN_POLICY,
         },
@@ -344,14 +400,14 @@ def json_for_script_tag(obj):
     )
 
 
-def build_schema_block(products, lang, store_path, shipping_details, reviews_by_product, surcharges):
+def build_schema_block(products, lang, store_path, shipping_details, reviews_by_product, surcharges, shipping_cfg=None):
     # Antes se excluían acá los productos agotados (available:False) — el
     # producto desaparecía por completo de Google, no solo de la tienda. Ahora
     # se incluyen todos, con availability OutOfStock en vez de InStock (ver
     # build_product_entry) — el producto sigue indexado, solo cambia el
     # estado de stock, tal como espera schema.org.
     entries = [
-        build_product_entry(p, lang, store_path, shipping_details, reviews_by_product, surcharges)
+        build_product_entry(p, lang, store_path, shipping_details, reviews_by_product, surcharges, shipping_cfg)
         for p in products
     ]
     graph = {"@context": "https://schema.org", "@graph": entries}
@@ -381,14 +437,14 @@ def inject(path: Path, block: str) -> bool:
 
 def main():
     data = json.loads(PRODUCTS_JSON.read_text(encoding="utf-8"))
-    products = data.get("products", [])
+    products = apply_sold_out(data.get("products", []), fetch_sold_out())
     shipping_cfg = data.get("config", {}).get("shipping", {})
     shipping_details = build_shipping_details(shipping_cfg)
     reviews_by_product = fetch_reviews_by_product()
     surcharges = fetch_surcharges()
     changed_any = False
     for target in TARGETS:
-        block = build_schema_block(products, target["lang"], target["store_path"], shipping_details, reviews_by_product, surcharges)
+        block = build_schema_block(products, target["lang"], target["store_path"], shipping_details, reviews_by_product, surcharges, shipping_cfg)
         changed = inject(target["path"], block)
         changed_any = changed_any or changed
         print(f"{target['path']}: {'actualizado' if changed else 'sin cambios'}")

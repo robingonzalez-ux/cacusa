@@ -146,6 +146,18 @@ def image_size(path):
     return None
 
 
+def og_image(root: Path, url):
+    """Wave 3: (url, (ancho, alto) | None) para og:image/twitter:image. Si CI ya generó el JPEG
+    1200x630 (<nombre>-og.jpg, generate_image_variants.py) se usa ese — WebP falla en las vistas
+    previas de iMessage/LinkedIn —; si todavía no existe (foto recién subida), la original."""
+    lp = local_image_path(root, url)
+    if lp is not None:
+        og = lp.with_name(lp.stem + "-og.jpg")
+        if og.exists():
+            return "https://cacusabytaitus.com/ui_kits/store/images/" + og.name, (1200, 630)
+    return url, None
+
+
 # ─── Precio / etiqueta como los calcula app.js (normalizeProd + _applyPricing) ──
 def _promo_active(p, now):
     pr = p.get("promo")
@@ -233,7 +245,7 @@ def category_list(products, cat, surcharges, n=HOME_N):
         rank = 2 if p.get("available") is False else (0 if (v["badge"] in ("badge-sale", "badge-promo") or v["is_promo"]) else 1)
         rows.append((rank, i, p))
     rows.sort(key=lambda r: (r[0], r[1]))
-    return [p for _, _, p in rows[:n]]
+    return [p for _, _, p in (rows if n is None else rows[:n])]
 
 
 def _pid(p):
@@ -261,7 +273,9 @@ def pcard_html(p, i, lang, surcharges, store_path):
     img = ""
     if p.get("imageUrl"):
         pos = f"{js_num(focal(p.get('focalX')))}% {js_num(focal(p.get('focalY')))}%"
-        alt = (p.get("name") or "") + (" — handcrafted personalized jewelry by CACUSA" if en else " — joyería artesanal personalizada CACUSA")
+        # Wave 3 (SEO): en las páginas EN, el alt con el nombre en inglés (igual que imgInner del app.js EN)
+        alt = ((p.get("name_en") if en and p.get("name_en") else p.get("name")) or "") + (
+            " — handcrafted personalized jewelry by CACUSA" if en else " — joyería artesanal personalizada CACUSA")
         img = (f'<img {img_attrs(p["imageUrl"], SIZES_CARD)} alt="{esc(alt)}"' + ("" if i < 4 else ' loading="lazy"') +
                (' fetchpriority="high"' if i == 0 else "") +
                f' decoding="async" width="220" height="220" data-grad="{esc(grad)}" style="object-position:{pos};transform:scale({js_num(zoom(p.get("zoom")))});transform-origin:{pos}">')
@@ -311,10 +325,64 @@ def home_grid_html(products, cfg, lang, surcharges, store_path):
     ])
 
 
-def category_grid_html(products, cat, lang, surcharges, store_path):
-    cards = [pcard_html(p, i, lang, surcharges, store_path) for i, p in enumerate(category_list(products, cat, surcharges))]
+def category_grid_html(products, cat, lang, surcharges, store_path, n=None):
+    """Wave 3 (SEO): la grilla COMPLETA de la categoría en el HTML (antes solo la primera fila):
+    cada tarjeta es un <a href> real a la ficha + <img loading=lazy srcset> desde la 5.ª. El JS la
+    reemplaza por lo mismo al cargar (renderProducts)."""
+    cards = [pcard_html(p, i, lang, surcharges, store_path) for i, p in enumerate(category_list(products, cat, surcharges, n))]
     cards = [c for c in cards if c]
     return "\n".join(cards) if cards else skeletons_html()
+
+
+def list_grid_html(items, lang, surcharges, store_path):
+    """Grilla de una lista ya ordenada (páginas de colección)."""
+    cards = [c for c in (pcard_html(p, i, lang, surcharges, store_path) for i, p in enumerate(items)) if c]
+    return "\n".join(cards) if cards else skeletons_html()
+
+
+def similar_products(p, products, n=8):
+    """Réplica de _similarProducts() de app.js: `similar` del panel primero (disponibles), después
+    misma categoría y el precio más cercano. Nunca el mismo producto ni agotados."""
+    def ok(x):
+        return x is not None and x.get("available") is not False and str(x.get("id")) != str(p.get("id"))
+    out, seen = [], {str(p.get("id"))}
+    by_id = {str(x.get("id")): x for x in products}
+    sims = p.get("similar") if isinstance(p.get("similar"), list) else []
+    for sid in sims[:8]:
+        x = by_id.get(str(sid))
+        if len(out) < n and ok(x) and str(x.get("id")) not in seen:
+            out.append(x)
+            seen.add(str(x.get("id")))
+    if len(out) < n:
+        price = float(p.get("price") or 0)
+        cat = p.get("category")
+        rest = sorted((x for x in products if ok(x) and str(x.get("id")) not in seen),
+                      key=lambda x: (0 if x.get("category") == cat else 1, abs(float(x.get("price") or 0) - price)))
+        out.extend(rest[: n - len(out)])
+    return out
+
+
+def related_html(p, products, lang, surcharges, store_path, n=8):
+    """Wave 3 (SEO): 4–8 piezas relacionadas horneadas en la ficha estática como enlaces reales
+    (<a href> + <img loading=lazy srcset>), mismo estilo .related-card del modal."""
+    en = lang == "en"
+    items = similar_products(p, products, n)
+    if len(items) < 4:
+        return ""
+    cards = []
+    for r in items:
+        name = (r.get("name_en") if en and r.get("name_en") else r.get("name")) or ""
+        href = store_path + "producto/" + product_param(r, lang) + "/"
+        img = ""
+        if r.get("imageUrl"):
+            img = (f'<img {img_attrs(r["imageUrl"], "(max-width:480px) 42vw, 200px")} alt="{esc(name)}" loading="lazy" '
+                   f'decoding="async" width="200" height="200">')
+        cards.append(f'<a class="related-card" href="{esc(href)}"><div class="related-card-img">{img}</div>'
+                     f'<div class="related-card-body"><div class="related-card-name">{esc(name)}</div>'
+                     f'<div class="related-card-price">${card_view(r, surcharges)["price"]:.2f}</div></div></a>')
+    title = "You may also like" if en else "También te puede gustar"
+    return (f'<section class="static-related" aria-labelledby="staticRelH"><h2 class="static-related-h" id="staticRelH">{title}</h2>'
+            f'<div class="related-grid">{"".join(cards)}</div></section>')
 
 
 def skeletons_html(n=8):

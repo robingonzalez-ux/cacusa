@@ -83,7 +83,7 @@ if (__LANG === 'en') {
   document.querySelectorAll('#sortSelect option').forEach(o => { if (_sortOpts[o.value]) o.textContent = _sortOpts[o.value]; });
   const _phs = {modalPersonText:'Name, date or special message…',coNombre:'First Name',coApellido:'Last Name',coTel:'(555) 123-4567',coNotas:'Color, size, special detail…',coEmail:'email@example.com',searchInput:'Search products…',cpCodeInput:'CODE',revName:'Your name',revComment:'Your review…'};
   Object.entries(_phs).forEach(([id,ph]) => { const el = document.getElementById(id); if (el) el.placeholder = ph; });
-  document.title = 'Personalized Jewelry Store | CACUSA by Taitus';
+  if (!window.__CACUSA_STATIC_COLLECTION) document.title = 'Personalized Jewelry Store | CACUSA by Taitus';
 }
 
 let PRODUCTS = [];
@@ -389,8 +389,18 @@ function _readUrlFilters() {
   _urlPersonal = sp.get('personalizado') === '1';
 }
 _readUrlFilters();
+// ─── COLECCIONES (wave 3) ───────────────────────────────────
+// Página física /coleccion/<slug>/ (generate_product_pages.py + store_collections.py): trae la
+// lista de ids de la colección ya calculada con las reglas de datos (Novedades, Más vendidos,
+// Menos de $30, Regalos, Personalizables). La grilla muestra solo esas piezas, en ese orden, y
+// los chips de categoría/búsqueda filtran DENTRO de la colección.
+const _STATIC_COL = (() => {
+  const c = window.__CACUSA_STATIC_COLLECTION;
+  if (!c || typeof c !== 'object' || !Array.isArray(c.ids)) return null;
+  return { slug: String(c.slug || ''), label: String(c.label || ''), order: new Map(c.ids.map((id, i) => [String(id), i])) };
+})();
 // Con ?precio, ?regalo o ?personalizado (y sin ?cat) se salta el selector de categorías: grilla directa.
-function _hasUrlFilters() { return !!(_urlPrice || _urlGift || _urlPersonal); }
+function _hasUrlFilters() { return !!(_urlPrice || _urlGift || _urlPersonal || _STATIC_COL); }
 if (_hasUrlFilters()) _categoryPickerDismissed = true;
 function _giftRank(p) { return p.personalized ? 0 : (_isBestseller(p) ? 1 : 2); }
 function _priceChipLabel(pr) {
@@ -407,12 +417,15 @@ function _renderUrlFilterChips() {
   if (_urlPrice) chips.push({ param: 'precio', label: _priceChipLabel(_urlPrice) });
   if (_urlGift) chips.push({ param: 'regalo', label: en ? 'Gift ideas' : 'Ideas de regalo' });
   if (_urlPersonal) chips.push({ param: 'personalizado', label: en ? 'With their name' : 'Con su nombre' });
+  if (_STATIC_COL && _STATIC_COL.label) chips.push({ param: '__col', label: _STATIC_COL.label });
   wrap.hidden = !chips.length;
   wrap.innerHTML = chips.map(c =>
     '<button type="button" class="url-chip" data-param="' + c.param + '" aria-label="' + esc((en ? 'Remove filter: ' : 'Quitar filtro: ') + c.label) + '">' +
     esc(c.label) + ' <span aria-hidden="true">✕</span></button>').join('');
 }
 function _removeUrlFilter(param) {
+  // Quitar la colección = ir a la tienda completa (es otra página, no un parámetro).
+  if (param === '__col') { window.location.href = (__LANG === 'en' ? '/en' : '') + '/ui_kits/store/'; return; }
   const u = new URL(window.location.href);
   u.searchParams.delete(param);
   history.replaceState(history.state, '', u.toString());
@@ -454,7 +467,7 @@ function _scrollActiveChipIntoView() {
 function _scrollToCatalog(force) {
   const target = document.querySelector('.filters');
   if (!target) return;
-  const navEl = document.querySelector('body > nav');
+  const navEl = document.getElementById('siteNav');
   const navH = navEl ? navEl.getBoundingClientRect().height : 0;
   const y = Math.max(0, target.getBoundingClientRect().top + window.scrollY - navH);
   if (!force && window.scrollY <= y + 1) return;
@@ -808,8 +821,8 @@ function applyTexts() {
   // cada producto (wave 2).
   _renderModalPerks(currentProduct);
   const bEs = document.getElementById('lEs'), bEn = document.getElementById('lEn');
-  if (bEs) bEs.className = __LANG === 'es' ? 'on' : '';
-  if (bEn) bEn.className = __LANG === 'en' ? 'on' : '';
+  if (bEs) bEs.classList.toggle('on', __LANG === 'es');
+  if (bEn) bEn.classList.toggle('on', __LANG === 'en');
 }
 // Wave 2: temporada y envío gratis comparten UNA franja fina (#storeBar) en vez de 2 franjas
 // apiladas. Mismo texto que pre-pinta build_banners_block() en generate_noscript_catalog.py.
@@ -947,20 +960,23 @@ function dismissToast() {
   if (el) el.classList.remove('show');
 }
 document.getElementById('cacusaToast').addEventListener('click', dismissToast);
-// Menú móvil: un enlace por categoría (página física de la categoría). En la tienda se
-// filtra en el lugar, sin recargar; Ctrl/Cmd+clic sigue abriendo la URL real.
+// Menú global (wave 3): los links de categoría (menú lateral y desplegable "Tienda") son páginas
+// físicas reales; en la tienda se filtra en el lugar, sin recargar. Ctrl/Cmd+clic sigue abriendo
+// la URL real. Se enlaza una sola vez (renderFilters puede volver a correr).
+let _navCatsBound = false;
 function _renderDrawerCats() {
-  const box = document.getElementById('drawerCats');
-  if (!box) return;
-  const base = (__LANG === 'en' ? '/en' : '') + '/ui_kits/store/categoria/';
-  box.innerHTML = CATEGORIES.map(c =>
-    '<a class="drawer-cat" href="' + base + _categorySlug(c) + '/" data-cat="' + esc(c) + '">' + esc(t('cat.' + c.toLowerCase(), c)) + '</a>').join('');
-  box.querySelectorAll('.drawer-cat').forEach(a => a.addEventListener('click', e => {
+  if (_navCatsBound) return;
+  _navCatsBound = true;
+  document.querySelectorAll('#snDrawer a[data-cat], #snMega a[data-cat]').forEach(a => a.addEventListener('click', e => {
     if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
-    if (!document.getElementById('prodGrid')) return;
+    if (!document.getElementById('prodGrid') || window.__CACUSA_STATIC_COLLECTION) return;
+    const cat = a.dataset.cat;
+    if (!CATEGORIES.some(c => c === cat)) return;
     e.preventDefault();
     if (typeof window._closeNavDrawer === 'function') window._closeNavDrawer();
-    selectCategory(a.dataset.cat);
+    const dd = document.querySelector('#siteNav .sn-dd.open, #siteNav .sn-dd.sn-hover');
+    if (dd) { dd.classList.remove('open', 'sn-hover'); const b = dd.querySelector('.sn-dd-btn'); if (b) b.setAttribute('aria-expanded', 'false'); }
+    selectCategory(cat);
     _scrollToCatalog(true);
   }));
 }
@@ -1036,6 +1052,8 @@ function imgInner(p, alt, opts) {
     const o = opts || {};
     const pos  = _focal(p.focalX) + '% ' + _focal(p.focalY) + '%';
     const zoom = _zoom(p.zoom);
+    // Wave 3 (SEO): en la tienda EN el alt usa el nombre en inglés (los llamados pasan p.name).
+    if (alt && p && alt === p.name && p.name_en) alt = p.name_en;
     const altText = alt ? alt + ' — handcrafted personalized jewelry by CACUSA' : 'Handcrafted personalized jewelry by CACUSA';
     const grad = esc((p && p.grad) || 'var(--grad)');
     return '<img ' + _imgAttrs(p.imageUrl, o.sizes || SIZES_CARD) + ' alt="' + esc(altText) + '"' + (o.eager ? '' : ' loading="lazy"') +
@@ -1359,6 +1377,7 @@ function _renderProductsInner(grid) {
   if (_urlPrice) filtered = filtered.filter(p => { const pr = +p.price; return pr >= _urlPrice.min && (_urlPrice.max == null || pr < _urlPrice.max); });
   if (_hasUrlFilters()) filtered = filtered.filter(p => p.available !== false);
   if (_urlPersonal) filtered = filtered.filter(p => p.personalized);
+  if (_STATIC_COL) filtered = filtered.filter(p => _STATIC_COL.order.has(String(p.id)));
   const sort = document.getElementById('sortSelect').value;
   const _soldOutLast = (a, b) => (a.available === false ? 1 : 0) - (b.available === false ? 1 : 0);
   if (sort === 'price-asc') filtered = [...filtered].sort((a, b) => a.price - b.price);
@@ -1375,6 +1394,8 @@ function _renderProductsInner(grid) {
   else if (_scores) filtered = [...filtered].sort((a, b) => _soldOutLast(a, b) || ((_scores.get(b.id) || 0) - (_scores.get(a.id) || 0)));
   // ?regalo=1 con el orden "Destacados": personalizables, luego Bestseller, luego el resto.
   else if (_urlGift) filtered = [...filtered].sort((a, b) => _giftRank(a) - _giftRank(b));
+  // Colección con "Destacados": el orden de la colección (agotados al final).
+  else if (_STATIC_COL) filtered = [...filtered].sort((a, b) => _soldOutLast(a, b) || (_STATIC_COL.order.get(String(a.id)) - _STATIC_COL.order.get(String(b.id))));
   else filtered = [...filtered].sort((a, b) => {
     const sa = a.available === false ? 2 : (a.badge === 'badge-sale' || a.badge === 'badge-promo' || a.isPromo) ? 0 : 1;
     const sb = b.available === false ? 2 : (b.badge === 'badge-sale' || b.badge === 'badge-promo' || b.isPromo) ? 0 : 1;
@@ -1499,7 +1520,7 @@ function renderCombos() {
         ${imgEl}
         <div class="combo-body">
           <div class="combo-name">${esc(c.name)}</div>
-          <div class="combo-desc">${esc(items.map(p => p.name).slice(0,3).join(' + '))}${items.length > 3 ? t('combo.more', ' +más') : ''}</div>
+          <div class="combo-desc">${esc(items.map(p => p.name_en || p.name).slice(0,3).join(' + '))}${items.length > 3 ? t('combo.more', ' +más') : ''}</div>
           <div class="combo-prices">
             <span class="combo-price-now">$${(+c.price).toFixed(2)}</span>
             ${saving ? `<span class="combo-price-old">$${origTotal.toFixed(2)}</span><span class="combo-saving">${t('combo.saving', 'Ahorras $')}${saving}</span>` : ''}
@@ -1666,7 +1687,7 @@ function _renderWishlist(sharedIds) {
   html += items.map(p => {
     const imgs = getProductImages(p);
     const imgEl = imgs.length
-      ? `<img class="wish-item-img" src="${esc(imgs[0])}" alt="${esc(p.name)}" loading="lazy">`
+      ? `<img class="wish-item-img" src="${esc(imgs[0])}" alt="${esc(p.name_en || p.name)}" loading="lazy">`
       : `<div class="wish-item-img-ph" style="background:${p.grad||'var(--grad)'}"></div>`;
     const name = __LANG==='en' && p.name_en ? p.name_en : p.name;
     return `<div class="wish-item">${imgEl}
@@ -2337,7 +2358,7 @@ function _cartExploreStore() {
   const target = document.querySelector('.filters') || document.getElementById('prodGrid');
   if (!target) return;
   const reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const navEl = document.querySelector('nav');
+  const navEl = document.getElementById('siteNav');
   const y = target.getBoundingClientRect().top + window.scrollY - (navEl ? navEl.offsetHeight : 0);
   window.scrollTo({ top: Math.max(0, y), behavior: reduce ? 'auto' : 'smooth' });
 }
@@ -3532,7 +3553,7 @@ function initGallery(p) {
   if (multi) {
     thumbs.classList.remove('hidden');
     thumbs.innerHTML = _galleryImages.map((url, i) =>
-      `<div class="gallery-thumb ${i===0?'active':''}" role="button" tabindex="0" aria-label="Photo ${i + 1}" onclick="switchGallerySlide(${i})" onkeydown="activateOnKey(event,()=>switchGallerySlide(${i}))"><img ${_imgAttrs(url, '52px')} loading="lazy" decoding="async" width="52" height="52" alt="${esc(p.name || '')} — foto ${i + 1}"></div>`
+      `<div class="gallery-thumb ${i===0?'active':''}" role="button" tabindex="0" aria-label="Photo ${i + 1}" onclick="switchGallerySlide(${i})" onkeydown="activateOnKey(event,()=>switchGallerySlide(${i}))"><img ${_imgAttrs(url, '52px')} loading="lazy" decoding="async" width="52" height="52" alt="${esc(p.name_en || p.name || '')} — photo ${i + 1}"></div>`
     ).join('');
   } else {
     thumbs.classList.add('hidden');
@@ -3551,7 +3572,7 @@ function renderGallerySlide() {
   if (url) {
     const pos = _focal(p.focalX) + '% ' + _focal(p.focalY) + '%';
     const zoom = _galleryImages.length > 1 ? 1 : _zoom(p.zoom);
-    imgBg.innerHTML = `<img ${_imgAttrs(url, SIZES_MODAL)} fetchpriority="high" alt=""${esc(p.name + ' — handcrafted personalized jewelry by CACUSA')}" width="340" height="340" style="width:100%;height:100%;object-fit:cover;object-position:${pos};transform:scale(${zoom});transform-origin:${pos};display:block">`;
+    imgBg.innerHTML = `<img ${_imgAttrs(url, SIZES_MODAL)} fetchpriority="high" alt="${esc((p.name_en || p.name) + ' — handcrafted personalized jewelry by CACUSA')}" width="340" height="340" style="width:100%;height:100%;object-fit:cover;object-position:${pos};transform:scale(${zoom});transform-origin:${pos};display:block">`;
     imgBg.style.cssText = 'width:100%;height:100%';
   } else {
     imgBg.innerHTML = '';
@@ -3590,9 +3611,9 @@ function openLightbox(images, idx) {
   document.getElementById('lbPrev').classList.toggle('vis', multi);
   document.getElementById('lbNext').classList.toggle('vis', multi);
   const thumbs = document.getElementById('lbThumbs');
-  const _lbName = currentProduct ? (currentProduct.name || '') : '';
+  const _lbName = currentProduct ? (currentProduct.name_en || currentProduct.name || '') : '';
   thumbs.innerHTML = multi ? images.map((url, i) =>
-    `<div class="lb-thumb ${i===_lbIdx?'active':''}" role="button" tabindex="0" aria-label="Photo ${i + 1}" onclick="lbGoTo(${i})" onkeydown="activateOnKey(event,()=>lbGoTo(${i}))"><img ${_imgAttrs(url, '44px')} loading="lazy" decoding="async" width="44" height="44" alt="${esc(_lbName)} — foto ${i + 1}"></div>`
+    `<div class="lb-thumb ${i===_lbIdx?'active':''}" role="button" tabindex="0" aria-label="Photo ${i + 1}" onclick="lbGoTo(${i})" onkeydown="activateOnKey(event,()=>lbGoTo(${i}))"><img ${_imgAttrs(url, '44px')} loading="lazy" decoding="async" width="44" height="44" alt="${esc(_lbName)} — photo ${i + 1}"></div>`
   ).join('') : '';
   renderLbSlide();
   const _lbW = document.getElementById('lbWish');
@@ -3893,8 +3914,30 @@ function _syncStaticCat() {
   });
   intro.after(btn);
 }
+// SEO de la página física de una colección: title/canonical/hreflang/og/H1/ItemList vienen
+// horneados en el HTML; se guardan al cargar y se restauran al volver del modal de un producto.
+const _staticColSeo = (() => {
+  if (!_STATIC_COL) return null;
+  const meta = id => { const el = document.getElementById(id); return el ? el.getAttribute('content') : null; };
+  const href = id => { const el = document.getElementById(id); return el ? el.getAttribute('href') : null; };
+  const h1 = document.querySelector('.store-hero-h');
+  const ld = document.getElementById('ld-storelist');
+  return { title: document.title, h1: h1 ? h1.textContent : '', ld: ld ? ld.textContent : '',
+    metas: ['meta-desc', 'og-url', 'og-title', 'og-description', 'og-image', 'tw-title', 'tw-description', 'tw-image'].map(id => [id, meta(id)]),
+    links: ['canonicalLink', 'hreflangEs', 'hreflangEn', 'hreflangDefault'].map(id => [id, href(id)]) };
+})();
+function _restoreStaticColSeo() {
+  const s = _staticColSeo;
+  const el = document.getElementById('ld-product'); if (el) el.remove();
+  document.title = s.title;
+  s.metas.forEach(([id, v]) => { if (v != null) _setMeta(id, v); });
+  s.links.forEach(([id, v]) => { const l = document.getElementById(id); if (l && v != null) l.setAttribute('href', v); });
+  const h1 = document.querySelector('.store-hero-h'); if (h1) h1.textContent = s.h1;
+  const ld = document.getElementById('ld-storelist'); if (ld && s.ld) ld.textContent = s.ld;
+}
 function _updateListingSeo() {
   _syncStaticCat();
+  if (_staticColSeo) { _restoreStaticColSeo(); return; }
   const catParam = new URLSearchParams(window.location.search).get('cat') || window.__CACUSA_STATIC_CATEGORY || null;
   const match = catParam && CATEGORIES.find(c => c.toLowerCase() === catParam.toLowerCase());
   if (match) _updateCategorySeo(match); else _clearProductSchema();
@@ -4285,36 +4328,20 @@ window.addEventListener('appinstalled', () => {
   _installPrompt = null;
 });
 
-// ── Mobile nav drawer ─────────────────────────────────────────
-(function(){
-  const btn   = document.getElementById('navMenuBtn');
-  const drawer= document.getElementById('navDrawer');
-  const close = document.getElementById('navDrawerClose');
-  if (!btn || !drawer) return;
-  let _navReleaseTrap = null;
-
-  function openDrawer(){
-    drawer.classList.add('open');
-    btn.classList.add('open');
-    btn.setAttribute('aria-expanded','true');
-    btn.setAttribute('aria-label','Close menu');
-    document.body.style.overflow='hidden';
-    _navReleaseTrap = trapFocus(drawer, closeDrawer);
-  }
-  function closeDrawer(){
-    drawer.classList.remove('open');
-    btn.classList.remove('open');
-    btn.setAttribute('aria-expanded','false');
-    btn.setAttribute('aria-label','Open menu');
-    document.body.style.overflow='';
-    if (_navReleaseTrap) { _navReleaseTrap(); _navReleaseTrap = null; }
-  }
-
-  window._closeNavDrawer = () => { if (drawer.classList.contains('open')) closeDrawer(); };
-  btn.addEventListener('click', () => drawer.classList.contains('open') ? closeDrawer() : openDrawer());
-  if (close) close.addEventListener('click', closeDrawer);
-  drawer.querySelectorAll('.drawer-link').forEach(a => a.addEventListener('click', closeDrawer));
-})();
+// ── Menú (wave 3) ─────────────────────────────────────────────
+// El encabezado y el menú lateral son los globales del sitio (.github/scripts/site_nav.py +
+// /assets/site-nav.js, que expone window._closeNavDrawer). Acá solo lo propio de la tienda:
+// ES/EN lleva a la página equivalente del modal abierto (_goLang) y el link "Carrito" de las
+// demás páginas llega con #carrito para abrir el panel.
+document.querySelectorAll('[data-sn-lang]').forEach(a => a.addEventListener('click', e => {
+  if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+  e.preventDefault();
+  _goLang(a.getAttribute('data-sn-lang'));
+}));
+if (location.hash === '#carrito') {
+  history.replaceState(history.state, '', location.pathname + location.search);
+  setTimeout(openCart, 0);
+}
 
 // ── Captura de lead (compartida por el vignette y el checkout) ── Devuelve una promesa
 // con true/false: el checkout la sigue usando fire-and-forget (no le importa el
@@ -4362,7 +4389,7 @@ let _vigReleaseTrap = null;
       (!document.referrer || new URL(document.referrer).origin !== location.origin);
   } catch (_) {}
   const _vigNotBefore = Date.now() + (_landedOnProduct ? 20000 : 0);
-  const _overlayOpen = () => ['modal-overlay', 'checkout-overlay', 'success-overlay', 'cart-drawer', 'navDrawer', 'wish-drawer', 'lightbox']
+  const _overlayOpen = () => ['modal-overlay', 'checkout-overlay', 'success-overlay', 'cart-drawer', 'snDrawer', 'wish-drawer', 'lightbox']
     .some(id => { const el = document.getElementById(id); return el && (el.classList.contains('open') || el.classList.contains('show')); });
   function _vigBlocked() { return !!(__LS.getItem('cacusa-vig') || _sessGet(_VIG_SESSION_KEY)); }
   function _vigScrollCheck() {

@@ -54,6 +54,7 @@ from pathlib import Path
 from urllib.parse import unquote
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from site_nav import NAV_RE, render_nav  # noqa: E402
 from generate_product_schema import (  # noqa: E402
     BASE_URL,
     PRODUCTS_JSON,
@@ -498,9 +499,12 @@ def build_en(fname, data, mapper):
 
     # Selector ES/EN: links reales entre las dos URLs, EN marcado como activo
     # (va después del mapeo de links para que el link a ES no se reescriba).
-    out, n = LANG_SW_RE.subn(lambda _: switcher_html(fname, "en"), out, count=1)
-    if n != 1:
-        raise GenError(f"{fname}: selector de idioma con formato inesperado")
+    # Wave 3: el encabezado es la navegación global del sitio (site_nav.py) — se vuelve a armar
+    # en inglés (links /en/, "Collections", "Guides"…), con ES/EN apuntando a las 2 URLs de la guía.
+    if not NAV_RE.search(out):
+        raise GenError(f"{fname}: faltan los marcadores SITE_NAV_START/END")
+    nav = render_nav("en", "page", data, f"/{fname}", f"/en/{fname}", "guides" if fname == "guias.html" else "")
+    out = NAV_RE.sub(lambda _: nav, out, count=1)
     for bad in ("'./data/", '"./data/'):
         if bad in out:
             raise GenError(f"{fname}: ruta relativa a data/ que se rompe en /en/")

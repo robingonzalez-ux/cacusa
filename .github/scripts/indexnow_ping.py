@@ -5,12 +5,18 @@ IndexNow: https://www.indexnow.org — un POST con la lista de URLs; la llave es
 por diseño (el archivo <llave>.txt en la raíz del sitio prueba que el dominio es nuestro).
 Nunca falla el workflow: si IndexNow responde mal, solo lo imprime.
 
-Uso: python3 .github/scripts/indexnow_ping.py [--dry-run]
+Wave 3: con --changed solo se avisan las URLs nuevas o con <lastmod> distinto respecto de
+sitemap.xml en otra versión de git (--ref, por defecto HEAD~1: el commit anterior al que acaba de
+hacer el workflow). Si git no tiene esa versión, se avisan las URLs con lastmod == hoy.
+
+Uso: python3 .github/scripts/indexnow_ping.py [--dry-run] [--changed [--ref <commit>]]
 """
 import json
 import os
 import re
+import subprocess
 import sys
+from datetime import date
 import urllib.error
 import urllib.request
 
@@ -35,9 +41,30 @@ def sitemap_urls():
     return out
 
 
+def lastmods(xml):
+    return {m.group(1): m.group(2) for m in re.finditer(r"<loc>\s*([^<\s]+)\s*</loc>.*?<lastmod>([^<]+)</lastmod>", xml, re.S)}
+
+
+def changed_urls(urls, ref):
+    with open(os.path.join(ROOT, "sitemap.xml"), encoding="utf-8") as f:
+        now = lastmods(f.read())
+    try:
+        old_xml = subprocess.run(["git", "show", f"{ref}:sitemap.xml"], cwd=ROOT, capture_output=True,
+                                 text=True, check=True).stdout
+        old = lastmods(old_xml)
+        return [u for u in urls if u not in old or old.get(u) != now.get(u)]
+    except (subprocess.CalledProcessError, OSError):
+        today = date.today().isoformat()
+        return [u for u in urls if now.get(u) == today]
+
+
 def main():
     dry = "--dry-run" in sys.argv
     urls = sitemap_urls()
+    if "--changed" in sys.argv:
+        ref = sys.argv[sys.argv.index("--ref") + 1] if "--ref" in sys.argv else "HEAD~1"
+        urls = changed_urls(urls, ref)
+        print(f"IndexNow: solo URLs cambiadas respecto de {ref}")
     print(f"IndexNow: {len(urls)} URLs de sitemap.xml")
     if not urls:
         return 0
