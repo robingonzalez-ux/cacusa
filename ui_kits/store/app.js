@@ -751,6 +751,7 @@ function _softRenderProducts() {
   _updateListingSeo();
   loadReviewSummaries();
   renderCombos();
+  if (window.CacusaExtras) window.CacusaExtras.onGrid();
   updateCartUI();
   if (_autoP) {
     const _apId = _extractProductId(_autoP);
@@ -1837,6 +1838,7 @@ function _renderModalBuyState(p) {
     if (soldOutTag) soldOutTag.style.display = 'none';
   }
   addBtn.className = 'modal-add';
+  if (window.CacusaExtras) window.CacusaExtras.onBuyState(p);
 }
 // Modal ya abierto cuando llegan recargo/stock/país: precio, disponibilidad, línea de
 // Navidad y la oferta del JSON-LD (sin rehacer el schema, que ya puede traer las reseñas).
@@ -2065,6 +2067,8 @@ function openModal(id, _fromHistory) {
   _modalHistoryOpen(p, _fromHistory === true);
   _injectProductSchema(p);
   _renderRelatedProducts(p);
+  // Wave 3 (store-extras.js): grabado, "Completa el look", vistos recientemente, aviso de stock
+  if (window.CacusaExtras) window.CacusaExtras.onModal(p);
 }
 // UX tanda 2 (B1): abrir el modal deja una entrada propia en el historial ({modal: id}),
 // así el botón Atrás del navegador/celular lo cierra en vez de sacar a la clienta de la
@@ -3122,7 +3126,7 @@ let _currentOrderNum = '';
 // arma customer_note con nombre/WA/país/ciudad/dirección + estas notas + GiftCard/Cupón y
 // corta todo a 500, así que las notas tienen que dejar lugar al resto. La línea de regalo
 // va primero para que nunca sea lo que se corta.
-const NOTAS_MAX = 500, NOTAS_SQUARE_MAX = 260, NOTAS_EXTRAS_RESERVE = 100, GIFT_MSG_MAX = 150;
+const NOTAS_MAX = 500, NOTAS_SQUARE_MAX = 260, NOTAS_EXTRAS_RESERVE = 100, GIFT_MSG_MAX = 200;
 function _giftState() {
   const box = document.getElementById('coGift');
   if (!box || !box.checked) return null;
@@ -3165,12 +3169,22 @@ function _resetGift() {
   const hideEl = document.getElementById('coGiftHide'); if (hideEl) hideEl.checked = false;
   _syncGiftPanel();
   _updateCoCount('coGiftMsg', 'coGiftMsgCount', GIFT_MSG_MAX);
+  _paintGiftCard();
+}
+// Wave 3: tarjetita de vista previa del mensaje (lo que va escrito a mano en la tarjeta del paquete)
+function _paintGiftCard() {
+  const msgEl = document.getElementById('coGiftMsg'), card = document.getElementById('coGiftCard');
+  if (!msgEl || !card) return;
+  const txt = String(msgEl.value || '').replace(/\s+/g, ' ').trim();
+  const body = card.querySelector('.co-gift-card-msg');
+  if (body) body.textContent = txt || (__LANG === 'en' ? 'Your message will appear here' : 'Aquí aparece tu mensaje');
+  card.classList.toggle('is-empty', !txt);
 }
 (() => {
   const box = document.getElementById('coGift');
   if (box) box.addEventListener('change', _syncGiftPanel);
   const msgEl = document.getElementById('coGiftMsg');
-  if (msgEl) msgEl.addEventListener('input', () => _updateCoCount('coGiftMsg', 'coGiftMsgCount', GIFT_MSG_MAX));
+  if (msgEl) msgEl.addEventListener('input', () => { _updateCoCount('coGiftMsg', 'coGiftMsgCount', GIFT_MSG_MAX); _paintGiftCard(); });
   const notasEl = document.getElementById('coNotas');
   if (notasEl) notasEl.addEventListener('input', () => _updateCoCount('coNotas', 'coNotasCount', notasEl.maxLength > 0 ? notasEl.maxLength : 200));
   _syncGiftPanel();
@@ -4017,9 +4031,10 @@ const _RETURN_POLICY_LD = {
   returnFees: 'https://schema.org/FreeReturn', refundType: 'https://schema.org/ExchangeRefund',
   merchantReturnLink: 'https://cacusabytaitus.com/devoluciones.html'
 };
-function _seoShippingDetails() {
+function _seoShippingDetails(free) {
   const s = SHIPPING_CFG || {};
-  const rate = { '@type': 'MonetaryAmount', value: Number(s.cost != null ? s.cost : 10).toFixed(2), currency: 'USD' };
+  // Wave 3: una pieza que sola llega al umbral de envío gratis se publica con envío 0 (igual que CI)
+  const rate = { '@type': 'MonetaryAmount', value: free ? '0.00' : Number(s.cost != null ? s.cost : 10).toFixed(2), currency: 'USD' };
   const handling = { '@type': 'QuantitativeValue', minValue: Number(s.handlingDaysMin || 5), maxValue: Number(s.handlingDaysMax || 10), unitCode: 'DAY' };
   const dest = (country, minV, maxV) => ({
     '@type': 'OfferShippingDetails', shippingRate: rate,
@@ -4069,9 +4084,10 @@ function _injectProductSchema(p) {
       sku: String(p.id),
       brand: { '@type': 'Brand', name: 'CACUSA by Taitus' },
       offers: { '@type': 'Offer', priceCurrency: 'USD', price: String(p.price),
+        priceValidUntil: (new Date().getFullYear() + 1) + '-12-31', itemCondition: 'https://schema.org/NewCondition',
         availability: p.available === false ? 'https://schema.org/OutOfStock' : 'https://schema.org/InStock',
-        url, seller: { '@id': _SEO_ORG },
-        shippingDetails: _seoShippingDetails(), hasMerchantReturnPolicy: _RETURN_POLICY_LD }
+        url, seller: { '@type': 'Organization', '@id': _SEO_ORG, name: 'CACUSA by Taitus' },
+        shippingDetails: _seoShippingDetails(+p.price >= SHIPPING.freeThreshold), hasMerchantReturnPolicy: _RETURN_POLICY_LD }
     }
   ]};
   let el = document.getElementById('ld-product');

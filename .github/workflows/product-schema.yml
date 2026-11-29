@@ -49,6 +49,7 @@ on:
       - "en/ui_kits/store/app.js"
       - "ui_kits/store/styles.css"
       - "ui_kits/store/photo-search.js"
+      - "ui_kits/store/store-extras.js"
       - ".github/scripts/bump_asset_versions.py"
       - ".github/scripts/generate_*.py"
       - ".github/scripts/category_copy.py"
