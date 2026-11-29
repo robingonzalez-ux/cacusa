@@ -2993,7 +2993,7 @@ document.getElementById('zelleBtn').addEventListener('click', async () => {
 // La lógica y los botones viven en wallets.js (compartido ES/EN, como photo-search.js); el
 // SDK de Square lo carga ese archivo, una sola vez, al llegar al paso 2. El ?v= de abajo lo
 // pone .github/scripts/bump_asset_versions.py (no tocarlo a mano).
-const WALLETS_SRC = '/ui_kits/store/wallets.js';
+const WALLETS_SRC = '/ui_kits/store/wallets.js?v=781cde1dfa';
 let _walletsP = null;
 function _loadWallets() {
   if (window.CacusaWallets) return Promise.resolve(window.CacusaWallets);
