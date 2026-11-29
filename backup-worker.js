@@ -245,8 +245,10 @@ async function getKvValue(env, key) {
 // También `identify:refs` (huellas de las fotos reales para "Identificar por foto"; una
 // sola llave): se podrían volver a tomar, pero cuesta tiempo. No hay fotos, solo números.
 // 27 nov: `admin_costs` (costo privado de cada pieza + margen; una sola llave).
+// Wave 3: `crm:` (notas/etiquetas privadas de clientas), `bis:` + `bis_index` (quién espera el aviso
+// de "volvió") y `admin_reorder` (punto de reposición por pieza).
 async function exportKv(env) {
-  const [orders, giftcards, coupons, webauthnCredentials, leads, loversShipIndex, couponUsage, uspsLabels, loversLote, loversShipInvoice, loversInvoices, mktUnsub, mktCampaigns, stock, surcharges, markets, identifyRefs, adminCosts] = await Promise.all([
+  const [orders, giftcards, coupons, webauthnCredentials, leads, loversShipIndex, couponUsage, uspsLabels, loversLote, loversShipInvoice, loversInvoices, mktUnsub, mktCampaigns, stock, surcharges, markets, identifyRefs, adminCosts, crmNotes, backInStock, backInStockIndex, adminReorder] = await Promise.all([
     listKvPrefix(env, 'order:'),
     listKvPrefix(env, 'gc:'),
     listKvPrefix(env, 'coupon:'),
@@ -265,8 +267,12 @@ async function exportKv(env) {
     getKvValue(env, 'markets'),
     getKvValue(env, 'identify:refs'),
     getKvValue(env, 'admin_costs'),
+    listKvPrefix(env, 'crm:'),
+    listKvPrefix(env, 'bis:'),
+    getKvValue(env, 'bis_index'),
+    getKvValue(env, 'admin_reorder'),
   ]);
-  return { orders, giftcards, coupons, webauthnCredentials, leads, loversShipIndex, couponUsage, uspsLabels, loversLote, loversShipInvoice, loversInvoices, mktUnsub, mktCampaigns, stock, surcharges, markets, identifyRefs, adminCosts };
+  return { orders, giftcards, coupons, webauthnCredentials, leads, loversShipIndex, couponUsage, uspsLabels, loversLote, loversShipInvoice, loversInvoices, mktUnsub, mktCampaigns, stock, surcharges, markets, identifyRefs, adminCosts, crmNotes, backInStock, backInStockIndex, adminReorder };
 }
 
 function backupKey(iso, trigger) {
