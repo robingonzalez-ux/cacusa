@@ -17,7 +17,8 @@ import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-ASSETS = ["/ui_kits/store/app.js", "/en/ui_kits/store/app.js", "/ui_kits/store/styles.css"]
+ASSETS = ["/ui_kits/store/app.js", "/en/ui_kits/store/app.js", "/ui_kits/store/styles.css",
+          "/ui_kits/store/store-extras.js"]  # wave 3: compartido ES/EN
 TEMPLATES = [ROOT / "ui_kits/store/index.html", ROOT / "en/ui_kits/store/index.html"]
 LAZY_ASSET = "/ui_kits/store/photo-search.js"
 LAZY_LOADERS = [ROOT / "ui_kits/store/app.js", ROOT / "en/ui_kits/store/app.js"]
