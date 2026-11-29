@@ -12,6 +12,13 @@ catálogo, no versionamiento del sitio.
 Para el historial detallado de cualquier cambio, ver el repo privado o el
 historial de git de este repositorio (`git log`).
 
+## 2026-11-29 — Tienda wave 3
+
+- Un solo menú en todo el sitio (colecciones, categorías, Lovers, guías, carrito e idioma), con menú lateral en el celular.
+- 5 colecciones con página propia: Novedades, Más vendidos, Menos de $30, Regalos y Personalizables.
+- Medidor de talla de anillo en la guía de tallas; vista previa del grabado; vistos recientemente; "Completa el look"; aviso cuando vuelve una pieza agotada; tarjeta de regalo con vista previa.
+- SEO: páginas EN con texto en inglés en el HTML, categorías y fichas con enlaces reales a productos, stock real en los datos estructurados, imágenes para compartir en JPG, sitemap con fecha por página.
+
 ## 2026-09-27 — SEO y presencia online
 
 - Bing recibe las URLs del sitemap por IndexNow automáticamente.
