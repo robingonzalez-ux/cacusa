@@ -126,6 +126,8 @@ let SHIPPING   = { freeThreshold: 90, cost: 10 };
 // shippingDetails en el JSON-LD del cliente — ver _seoShippingDetails() más
 // abajo, replica build_shipping_details() de generate_product_schema.py.
 let SHIPPING_CFG = {};
+// config.payments (wave 3) — solo se lee inlineWallets; ver _walletsSync().
+let PAYMENTS_CFG = {};
 // ─── CAMPAÑA DE TEMPORADA (Navidad) ─────────────────────────
 // config.campaign viene del panel admin (mismo contrato y mismos valores por defecto que
 // DEFAULT_CAMPAIGN del admin); si falta la clave o un campo, se usan estos. Fechas límite:
@@ -684,6 +686,7 @@ function _softRenderProducts() {
       SHIPPING = { freeThreshold: isNaN(ft) ? 90 : ft, cost: isNaN(c) ? 10 : c };
       SHIPPING_CFG = cfg.shipping;
     }
+    PAYMENTS_CFG = (cfg.payments && typeof cfg.payments === 'object') ? cfg.payments : {};
     // config.texts está escrito en español: en la tienda EN solo se aplica config.texts_en
     // (antes los beneficios del modal salían en español en la versión en inglés).
     if (__LANG !== 'en' && cfg.texts && typeof cfg.texts === 'object') TEXTS = { ...TEXTS, ...cfg.texts };
@@ -2747,6 +2750,7 @@ function renderCheckoutSummary() {
   document.getElementById('coTotal').textContent = '$' + grandTotal.toFixed(2);
   const coTotalMobile = document.getElementById('coTotalMobile');
   if (coTotalMobile) coTotalMobile.textContent = '$' + grandTotal.toFixed(2);
+  _walletsSync(); // wave 3: vuelve a cotizar Apple Pay/Google Pay/Afterpay si cambió algo (no-op con el flag apagado)
   document.getElementById('coSummaryItems').innerHTML = cart.map(item => `
     <div class="co-sum-item">
       <div class="co-si-img" style="${imgBgStyle(item)}">
@@ -2871,6 +2875,7 @@ function coGoStep2() {
   document.getElementById('coStep2').classList.add('active');
   _coMarkStep(2);
   _coScrollTop();
+  _walletsSync();
 }
 function coGoStep1() {
   document.getElementById('coStep2').classList.remove('active');
@@ -2981,6 +2986,89 @@ document.getElementById('zelleBtn').addEventListener('click', async () => {
   showSuccess(_zelleSuccess);
 });
 
+// ─── WAVE 3: APPLE PAY / GOOGLE PAY / AFTERPAY EN EL CHECKOUT ─────
+// Apagado por defecto: solo con config.payments.inlineWallets === true en data/products.json
+// (Robin lo enciende tras verificar el dominio de Apple Pay en Square). Con el flag apagado no
+// se descarga nada y el checkout queda EXACTAMENTE como siempre (link de pago de Square).
+// La lógica y los botones viven en wallets.js (compartido ES/EN, como photo-search.js); el
+// SDK de Square lo carga ese archivo, una sola vez, al llegar al paso 2. El ?v= de abajo lo
+// pone .github/scripts/bump_asset_versions.py (no tocarlo a mano).
+const WALLETS_SRC = '/ui_kits/store/wallets.js';
+let _walletsP = null;
+function _loadWallets() {
+  if (window.CacusaWallets) return Promise.resolve(window.CacusaWallets);
+  if (_walletsP) return _walletsP;
+  _walletsP = new Promise((resolve, reject) => {
+    const s = document.createElement('script');
+    s.src = WALLETS_SRC; s.async = true;
+    s.onload = () => (window.CacusaWallets ? resolve(window.CacusaWallets) : reject(new Error('init')));
+    s.onerror = () => reject(new Error('load'));
+    document.head.appendChild(s);
+  });
+  // Si no carga, no se reintenta en esta visita: queda el link de pago de siempre.
+  return _walletsP;
+}
+// Datos de la clienta para cacusa-square — los mismos que manda "Pagar con Square".
+function _coSquareCustomer() {
+  return {
+    name:     document.getElementById('coNombre').value.trim(),
+    lastname: document.getElementById('coApellido').value.trim(),
+    phone:    document.getElementById('coTel').value.trim(),
+    email:    (document.getElementById('coEmail').value || '').trim(),
+    country:  document.getElementById('coPais').value,
+    state:    document.getElementById('coEstado').value || undefined,
+    zip:      document.getElementById('coZip').value.trim() || undefined,
+    city:     document.getElementById('coCiudad').value.trim(),
+    address:  document.getElementById('coDireccion').value.trim(),
+    apto:     document.getElementById('coApto').value.trim(),
+    // Notas libres + línea de regalo (M7); deja lugar para GC/CP que suma cacusa-square
+    notes:    _composeNotas('', NOTAS_SQUARE_MAX),
+    idioma:   __LANG
+  };
+}
+function _walletsActive() {
+  if (!(PAYMENTS_CFG && PAYMENTS_CFG.inlineWallets === true)) return false;
+  const ov = document.getElementById('checkout-overlay'), step2 = document.getElementById('coStep2');
+  if (!ov || !ov.classList.contains('open') || !step2 || !step2.classList.contains('active')) return false;
+  const method = (document.querySelector('.pay-method-opt.selected') || {}).dataset?.method || 'square';
+  if (method !== 'square') return false;
+  if (_isQuoteCountry(document.getElementById('coPais').value)) return false;
+  return cart.length > 0 && !cart.some(_cartItemSoldOut);
+}
+function _walletsSync() {
+  if (!(PAYMENTS_CFG && PAYMENTS_CFG.inlineWallets === true)) return;
+  if (!_walletsActive()) { if (window.CacusaWallets) window.CacusaWallets.hide(); return; }
+  _loadWallets().then(w => {
+    if (!w.__cacusaInit) {
+      w.init({
+        lang: __LANG,
+        workerUrl: SQUARE_WORKER_URL,
+        errorEl: document.getElementById('coError'),
+        isActive: _walletsActive,
+        getPayload: () => ({ items: expandCartForOrder(cart), customer: _coSquareCustomer(), giftCardCode: _gcCode || undefined, couponCode: _cpCode || undefined }),
+        onPaid: _walletPaid,
+      });
+      w.__cacusaInit = true;
+    }
+    w.sync();
+  }).catch(() => {});
+}
+// Pago confirmado por cacusa-square (el pedido ya quedó registrado del lado del servidor).
+function _walletPaid(r) {
+  const info = { orderNum: r && r.numero, total: r && typeof r.total === 'number' ? r.total : undefined, hasEmail: !!(document.getElementById('coEmail').value || '').trim(), method: 'wallet', hasPersonal: _cartHasPersonal() };
+  try { sessionStorage.removeItem('cacusa_order_pending'); } catch (_) {}
+  closeCheckout();
+  cart = []; saveCart(); updateCartUI();
+  _resetGift();
+  _gcCode=null; _gcBalance=0; _gcApplied=0;
+  _cpCode=null; _cpType=null; _cpAmount=0; _cpDiscount=0;
+  document.getElementById('gcCodeInput').value='';
+  document.getElementById('gcMsg').textContent='';
+  document.getElementById('cpCodeInput').value='';
+  document.getElementById('cpMsg').textContent='';
+  showSuccess(info);
+}
+
 // ─── SQUARE PAYMENT ──────────────────────────────────────────
 document.getElementById('payBtn').addEventListener('click', async () => {
   const errorEl = document.getElementById('coError');
@@ -3013,21 +3101,7 @@ document.getElementById('payBtn').addEventListener('click', async () => {
   btn.disabled = true;
   btn.classList.add('loading');
 
-  const customer = {
-    name:     nombre,
-    lastname: document.getElementById('coApellido').value.trim(),
-    phone:    tel,
-    email:    (document.getElementById('coEmail').value || '').trim(),
-    country:  paisVal,
-    state:    estadoVal || undefined,
-    zip:      document.getElementById('coZip').value.trim() || undefined,
-    city:     document.getElementById('coCiudad').value.trim(),
-    address:  document.getElementById('coDireccion').value.trim(),
-    apto:     document.getElementById('coApto').value.trim(),
-    // Notas libres + línea de regalo (M7); deja lugar para GC/CP que suma cacusa-square
-    notes:    _composeNotas('', NOTAS_SQUARE_MAX),
-    idioma:   __LANG
-  };
+  const customer = _coSquareCustomer();
 
   const _subtotal = cart.reduce((s, i) => s + i.price * (i.qty || 1), 0);
   const _shippingCost = _shippingFor(paisVal, _freeShipBase()).cost;

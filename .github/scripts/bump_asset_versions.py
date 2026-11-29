@@ -11,6 +11,9 @@ Idempotente: sin cambios en los archivos, no toca nada.
 25 nov: photo-search.js ("Buscar por foto") no está en las plantillas — lo carga app.js al
 tocar el botón (PHOTO_SEARCH_SRC). Su ?v= se escribe primero DENTRO de los 2 app.js, y recién
 después se calcula el hash de app.js, así un cambio en photo-search.js también cambia el de app.js.
+
+Wave 3: wallets.js (Apple Pay / Google Pay / Afterpay en el checkout) sigue el mismo patrón —
+lo carga app.js (WALLETS_SRC) solo con config.payments.inlineWallets === true.
 """
 import hashlib
 import re
@@ -20,7 +23,7 @@ ROOT = Path(__file__).resolve().parents[2]
 ASSETS = ["/ui_kits/store/app.js", "/en/ui_kits/store/app.js", "/ui_kits/store/styles.css",
           "/ui_kits/store/store-extras.js"]  # wave 3: compartido ES/EN
 TEMPLATES = [ROOT / "ui_kits/store/index.html", ROOT / "en/ui_kits/store/index.html"]
-LAZY_ASSET = "/ui_kits/store/photo-search.js"
+LAZY_ASSETS = ["/ui_kits/store/photo-search.js", "/ui_kits/store/wallets.js"]
 LAZY_LOADERS = [ROOT / "ui_kits/store/app.js", ROOT / "en/ui_kits/store/app.js"]
 
 
@@ -29,14 +32,15 @@ def version(asset):
 
 
 def bump_lazy_asset():
-    v = version(LAZY_ASSET)
-    pat = re.compile(r"(['\"])" + re.escape(LAZY_ASSET) + r"(?:\?v=[\w]*)?(['\"])")
-    for js in LAZY_LOADERS:
-        src = js.read_text(encoding="utf-8")
-        new = pat.sub(lambda m: m.group(1) + LAZY_ASSET + "?v=" + v + m.group(2), src)
-        if new != src:
-            js.write_text(new, encoding="utf-8")
-            print(f"{js.relative_to(ROOT)}: versión de photo-search.js actualizada")
+    for asset in LAZY_ASSETS:
+        v = version(asset)
+        pat = re.compile(r"(['\"])" + re.escape(asset) + r"(?:\?v=[\w]*)?(['\"])")
+        for js in LAZY_LOADERS:
+            src = js.read_text(encoding="utf-8")
+            new = pat.sub(lambda m: m.group(1) + asset + "?v=" + v + m.group(2), src)
+            if new != src:
+                js.write_text(new, encoding="utf-8")
+                print(f"{js.relative_to(ROOT)}: versión de {asset.rsplit('/', 1)[-1]} actualizada")
 
 
 def main():
