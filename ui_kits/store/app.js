@@ -1976,6 +1976,8 @@ function _accSizeHtml(p) {
   else if (!specs.length) parts.push('<p>' + (en ? 'You\'ll find this piece\'s measurements in its description.' : 'Las medidas de esta pieza están en su descripción.') + '</p>');
   const ring = _isRing(p);
   parts.push('<p><a href="' + _pageUrl('guia-tallas.html') + '">' + (ring ? (en ? 'Ring size guide' : 'Guía de tallas de anillos') : (en ? 'Size and length guide' : 'Guía de tallas y largos')) + '</a></p>');
+  // Wave 3: medidor interactivo (calibrado con una tarjeta, o con la medida del dedo)
+  if (ring) parts.push('<p><a class="acc-sizer" href="' + _pageUrl('guia-tallas.html') + '#medidor">' + (en ? 'Find your ring size with our size finder →' : 'Encuentra tu talla con nuestro medidor →') + '</a></p>');
   const name = p ? ((en && p.name_en) ? p.name_en : p.name) : '';
   parts.push('<p>' + (en ? 'Not sure about the size or length? ' : '¿Dudas con la talla o el largo? ') +
     '<a href="' + esc(_waLink((en ? 'Hi! I have a question about the size of: ' : '¡Hola! Tengo una duda sobre la talla de: ') + name)) + '" target="_blank" rel="noopener">' +
