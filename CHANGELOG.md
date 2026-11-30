@@ -12,6 +12,13 @@ catálogo, no versionamiento del sitio.
 Para el historial detallado de cualquier cambio, ver el repo privado o el
 historial de git de este repositorio (`git log`).
 
+## 2026-11-30 — Decisiones de Robin: nombres, precios redondos, Zelle e impuestos
+
+- "Anillo doble GG" pasa a "Anillo doble eslabón marinero" (EN "Double mariner link ring") y el set "GG" a "Set cadena y aretes eslabón marinero"; las URLs viejas redirigen a las nuevas (`data/url_aliases.json`, fuera del sitemap).
+- Precio con tarjeta redondeado al dólar entero (base × 1.04, mitad hacia arriba); Zelle/transferencia sigue pagando el precio base y el checkout muestra el ahorro real.
+- Se quitó la frase que comparaba la seguridad de Zelle con la de una tarjeta.
+- El impuesto se registra en Square como impuesto (no como un artículo) y la tienda lo calcula igual que Square.
+
 ## 2026-11-29 — Tienda wave 3
 
 - Un solo menú en todo el sitio (colecciones, categorías, Lovers, guías, carrito e idioma), con menú lateral en el celular.

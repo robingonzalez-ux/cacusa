@@ -61,7 +61,7 @@ const __EN_T = {
   "store.coTel":"Mobile Number","store.coShippingSection":"Shipping Address","store.coPais":"Country",
   "store.coEstado":"State","store.coZip":"ZIP Code","store.coCiudad":"City","store.coAddress":"Full Address",
   "store.coNotes":"Additional notes (optional)","store.phNotas":"Color, size, special detail…",
-  "store.coPayMethod":"Payment Method","store.paySquare":"Square / Credit Card","store.payZelleSub":"-4% discount",
+  "store.coPayMethod":"Payment Method","store.paySquare":"Square / Credit Card","store.payZelleSub":"You pay less",
   "store.coPay":"Pay with Square","store.payWithZelle":"Pay with Zelle / Transfer",
   "store.coSecure":"Secure payment · Apple Pay · Google Pay","store.coCustomNote":"Custom made pieces",
   "store.devNote":"see return policy","store.coWaFallback":"I prefer to coordinate via WhatsApp",
@@ -338,6 +338,100 @@ function getTaxRate(state, zip) {
   }
   return US_STATE_TAX[state] || null;
 }
+
+// ── Precio con tarjeta + impuesto: COPIA COMPARTIDA (decisiones de Robin, 30 nov) ──────────
+// Idéntica en ui_kits/store/app.js, en/ui_kits/store/app.js, square-payment-worker.js y
+// admin-worker.js (cardPrice también en el panel y card_price() en los generadores de CI).
+// Si se cambia una, se cambian todas: si no, el total que ve la clienta, el que cobra Square
+// y el que valida el Worker dejan de coincidir (y el Worker rechaza o recalcula el pedido).
+
+// cardPrice(): precio con tarjeta = base × 1.04 redondeado al DÓLAR ENTERO, mitad hacia arriba
+// (22.88 → 23, 20.80 → 21, 29.12 → 29, 130.00 → 130). Se calcula en centavos enteros porque en
+// coma flotante 18.75 × 1.04 (= 19.50 justo, el borde) y 21.5 × 1.04 (= 22.360000000000003)
+// son trampas. Zelle/transferencia paga el precio base; una promo activa nunca lleva recargo.
+function cardPrice(base) {
+  const cents = Math.round(Number(base) * 100);
+  if (!Number.isFinite(cents) || cents <= 0) return 0;
+  return Math.floor((cents * 104 + 5000) / 10000);
+}
+
+// Impuesto como lo calcula Square (Orders API, impuesto ADDITIVE en porcentaje): por línea,
+// sobre el monto de la línea DESPUÉS de sus descuentos, redondeo bancario (mitad al par) al
+// centavo, y el impuesto total es la suma de las líneas. Los descuentos (cupón, tarjeta de
+// regalo) van ANTES del impuesto, como los aplica Square. Para que el reparto de un descuento
+// entre líneas no dependa del de Square, cada línea lleva su propia parte (applied_discounts
+// por línea en la orden de Square): así este cálculo y el de Square son el mismo.
+// Tasas en millonésimas enteras (0.08875 → 88750): nada se multiplica en coma flotante.
+const EC_IVA_MICROS = 150000; // IVA Ecuador 15%
+function taxRateMicros(rate) {
+  const m = Math.round(Number(rate) * 1e6);
+  return Number.isFinite(m) && m > 0 ? m : 0;
+}
+function taxPercentString(micros) { return String(+(micros / 10000).toFixed(4)); }
+function roundHalfEvenDiv(n, d) {
+  const q = Math.floor(n / d), r = n - q * d;
+  if (r * 2 > d) return q + 1;
+  if (r * 2 < d) return q;
+  return q % 2 === 0 ? q : q + 1;
+}
+// Reparte `cents` entre las líneas en proporción a su monto: piso para cada una y los centavos
+// que sobran, de a uno, a las de mayor resto (a igual resto, la primera). Nunca más que la línea.
+function apportionCents(lineCents, cents) {
+  const total = lineCents.reduce((s, c) => s + c, 0);
+  const out = lineCents.map(() => 0);
+  if (!(cents > 0) || !(total > 0)) return out;
+  const amt = Math.min(cents, total);
+  const rest = lineCents.map((c, i) => { const n = c * amt; out[i] = Math.floor(n / total); return { i, r: n - out[i] * total }; });
+  let left = amt - out.reduce((s, c) => s + c, 0);
+  rest.sort((a, b) => (b.r - a.r) || (a.i - b.i));
+  for (let k = 0; left > 0 && k < rest.length; k++) {
+    if (out[rest[k].i] < lineCents[rest[k].i]) { out[rest[k].i]++; left--; }
+  }
+  return out;
+}
+// Regla de impuesto para un destino: Ecuador IVA 15% siempre; EE.UU. por ZIP/estado
+// (getTaxRate) y, si config.tax.collectStates es una lista, SOLO en esos estados (lo decide el
+// contador; sin la lista, todos los estados, como siempre). null = no se cobra impuesto.
+function taxRuleFor(country, state, zip, collectStates) {
+  const cc = String(country || '').toUpperCase();
+  if (cc === 'EC') return { micros: EC_IVA_MICROS, name: 'IVA Ecuador', label: 'IVA Ecuador (15%)' };
+  if (cc !== 'US') return null;
+  const st = String(state || '').toUpperCase();
+  if (!st) return null;
+  if (Array.isArray(collectStates) && !collectStates.some(s => String(s).toUpperCase() === st)) return null;
+  const micros = taxRateMicros(getTaxRate(st, String(zip || '')));
+  if (!micros) return null;
+  return { micros, name: 'Sales Tax ' + st, label: 'Sales Tax ' + st + ' (' + taxPercentString(micros) + '%)' };
+}
+// Cupón sobre el monto ANTES de impuesto (productos + envío): porcentaje redondeado al centavo
+// (mitad hacia arriba) o monto fijo, con tope. 'freeship' no descuenta acá: anula el envío.
+function couponCentsFor(type, amount, preTaxCents) {
+  if (!(preTaxCents > 0)) return 0;
+  if (type === 'percent') return Math.min(preTaxCents, Math.round(preTaxCents * (Number(amount) || 0) / 100));
+  if (type === 'fixed') return Math.min(preTaxCents, Math.max(0, Math.round((Number(amount) || 0) * 100)));
+  return 0;
+}
+// Plan del pedido. lineCents: una entrada por UNIDAD (la tienda expande las cantidades) y el
+// envío al final; couponCents/giftCents: descuentos ya calculados (la tarjeta de regalo cubre
+// como mucho lo que queda después del cupón); rule: taxRuleFor(...) o null; taxable: opcional,
+// un booleano por línea (sin él, todas pagan impuesto — productos Y envío, como siempre).
+function orderTaxPlan(lineCents, couponCents, giftCents, rule, taxable) {
+  const sum = a => a.reduce((s, c) => s + c, 0);
+  const cpShares = apportionCents(lineCents, couponCents);
+  const afterCp = lineCents.map((c, i) => c - cpShares[i]);
+  const gcShares = apportionCents(afterCp, giftCents);
+  const taxes = afterCp.map((c, i) => (rule && rule.micros && (!taxable || taxable[i])
+    ? roundHalfEvenDiv((c - gcShares[i]) * rule.micros, 1e6) : 0));
+  const grossCents = sum(lineCents), cp = sum(cpShares), gc = sum(gcShares), taxCents = sum(taxes);
+  return { cpShares, gcShares, taxes, grossCents, couponCents: cp, giftCents: gc, taxCents, totalCents: grossCents - cp - gc + taxCents };
+}
+// ── fin de la copia compartida ───────────────────────────────────────────────────────────
+
+// Envío con impuesto: SÍ (productos + envío, como siempre) — misma constante en los 2 Workers.
+const SHIPPING_TAXABLE = true;
+// config.tax.collectStates (opcional, lo decide el contador): limita el sales tax de EE.UU. a
+// esos estados. Sin la lista: todos (como siempre). La leen igual los 2 Workers.
+let TAX_COLLECT_STATES = null;
 let TEXTS = {
   heroLabel: 'Compra joyería personalizada online',
   heroTitle: 'Nuestra Tienda',
@@ -600,7 +694,12 @@ function _guessCountry() {
 // igual: si difiere, se re-pintan solo los precios). Si el Worker no responde, queda el valor
 // horneado — el mismo que ve Google y el que cobra el Worker de Square.
 let _surchargeMap = {};
-function _withSurcharge(base) { return Math.round(base * 1.04 * 100) / 100; }
+// 30 nov (decisión de Robin): precio con tarjeta redondeado al dólar entero — cardPrice() de la
+// copia compartida (arriba), el mismo que cobran los 2 Workers.
+function _withSurcharge(base) { return cardPrice(base); }
+// Precio con recargo a la antigua (centavos): solo para reconocer páginas horneadas por CI antes
+// del redondeo mientras se regeneran.
+function _legacySurcharge(base) { return Math.round(base * 1.04 * 100) / 100; }
 function _staticSurcharges() {
   const ld = {};
   document.querySelectorAll('script[type="application/ld+json"]').forEach(el => {
@@ -614,7 +713,7 @@ function _staticSurcharges() {
   const map = {};
   PRODUCTS.forEach(p => {
     const sp = ld[String(p.id)], base = Number(p.basePrice);
-    if (sp != null && base > 0 && sp !== base && Math.abs(sp - _withSurcharge(base)) < 0.005) map[p.id] = true;
+    if (sp != null && base > 0 && sp !== base && (sp === _withSurcharge(base) || Math.abs(sp - _legacySurcharge(base)) < 0.005)) map[p.id] = true;
   });
   return map;
 }
@@ -713,6 +812,7 @@ function _softRenderProducts() {
       SHIPPING_CFG = cfg.shipping;
     }
     PAYMENTS_CFG = (cfg.payments && typeof cfg.payments === 'object') ? cfg.payments : {};
+    TAX_COLLECT_STATES = (cfg.tax && Array.isArray(cfg.tax.collectStates)) ? cfg.tax.collectStates : null;
     // config.texts está escrito en español: en la tienda EN solo se aplica config.texts_en
     // (antes los beneficios del modal salían en español en la versión en inglés).
     if (__LANG !== 'en' && cfg.texts && typeof cfg.texts === 'object') TEXTS = { ...TEXTS, ...cfg.texts };
@@ -2669,57 +2769,61 @@ document.addEventListener('keydown', e => {
   if (document.getElementById('cart-drawer').classList.contains('open')) { closeCart(); return; }
 });
 
+// ─── TOTALES DEL CHECKOUT (30 nov) ──────────────────────────
+// Una sola función para el resumen, el pedido por Zelle, el de WhatsApp, su mensaje y el link de
+// pago — con el MISMO cálculo que los 2 Workers (copia compartida: cardPrice, orderTaxPlan):
+// - líneas: una por unidad (como expandCartForOrder) y el envío al final;
+// - Zelle paga el precio base de los productos con recargo; el envío gratis se decide con el
+//   precio con tarjeta (una sola base, wave 2);
+// - cupón y tarjeta de regalo van ANTES del impuesto (como los aplica Square); la tarjeta de
+//   regalo cubre como mucho lo que queda después del cupón;
+// - impuesto por línea con redondeo bancario (como Square).
+function _checkoutTotals(method) {
+  const isZelle = method === 'zelle';
+  const pais   = (document.getElementById('coPais').value || '').toUpperCase();
+  const estado = (document.getElementById('coEstado').value || '').toUpperCase();
+  const zip    = (document.getElementById('coZip').value || '').trim();
+  const unit = i => (isZelle && i.hasSurcharge && i.basePrice != null ? +i.basePrice : +i.price) || 0;
+  const lineCents = [];
+  let subCents = 0, cardCents = 0;
+  cart.forEach(i => {
+    const n = i.qty || 1, c = Math.round(unit(i) * 100);
+    for (let k = 0; k < n; k++) lineCents.push(c);
+    subCents += c * n; cardCents += Math.round((+i.price || 0) * 100) * n;
+  });
+  const ship = _shippingFor(pais, _freeShipBase());
+  const shipCents = Math.round((ship.cost || 0) * 100);
+  const taxable = lineCents.map(() => true);
+  if (shipCents > 0) { lineCents.push(shipCents); taxable.push(SHIPPING_TAXABLE); }
+  const preTax = subCents + shipCents;
+  const cpCents = (_cpCode && _cpType && !_cpIsFreeShip()) ? couponCentsFor(_cpType, _cpAmount, preTax) : 0;
+  const gcBal = (_gcCode && _gcBalance > 0) ? Math.round(_gcBalance * 100) : 0;
+  const gcCents = Math.min(gcBal, Math.max(0, preTax - cpCents));
+  const rule = taxRuleFor(pais, estado, zip, TAX_COLLECT_STATES);
+  const plan = orderTaxPlan(lineCents, cpCents, gcCents, rule, taxable);
+  const taxLabel = !rule ? t('store.tax', 'Impuesto') : pais === 'EC' ? t('store.taxEc', rule.label) : rule.label;
+  return {
+    isZelle, pais, estado, zip, ship, rule, taxLabel,
+    subtotal: subCents / 100, cardSubtotal: cardCents / 100, shipping: shipCents / 100,
+    zelleDiscount: isZelle ? (cardCents - subCents) / 100 : 0,
+    tax: plan.taxCents / 100, coupon: plan.couponCents / 100, gift: plan.giftCents / 100,
+    total: plan.totalCents / 100, totalCents: plan.totalCents,
+  };
+}
+
 function renderCheckoutSummary() {
   const payMethod   = (document.querySelector('.pay-method-opt.selected') || {}).dataset?.method || 'square';
   const isZelle     = payMethod === 'zelle';
-  const subtotal    = cart.reduce((s, i) => s + i.price * (i.qty || 1), 0);
-
-  // Zelle discount: remove the 4% surcharge from eligible items
-  let zelleDiscount = 0;
-  if (isZelle) {
-    cart.forEach(item => {
-      if (item.hasSurcharge && item.basePrice != null) {
-        zelleDiscount += Math.round((item.price - item.basePrice) * (item.qty || 1) * 100) / 100;
-      }
-    });
-  }
-  const adjustedSubtotal = subtotal - zelleDiscount;
-
-  const pais       = (document.getElementById('coPais').value || '').toUpperCase();
-  // Wave 2: el envío gratis se decide con el subtotal con tarjeta (el mismo del carrito), no
-  // con el subtotal ya descontado de Zelle; y los países cotizados por WhatsApp no pagan acá.
-  const _ship      = _shippingFor(pais, _freeShipBase());
-  const free       = _ship.free;
-  const shippingCost = _ship.cost;
-  const estado     = (document.getElementById('coEstado').value || '').toUpperCase();
-
-  // Calcular impuesto
-  let taxAmt = 0, taxLabel = t('store.tax', 'Impuesto');
-  if (pais === 'EC') {
-    taxAmt   = (adjustedSubtotal + shippingCost) * 0.15;
-    taxLabel = t('store.taxEc', 'IVA Ecuador (15%)');
-  } else if (pais === 'US' && estado) {
-    const zip  = (document.getElementById('coZip').value || '').trim();
-    const rate = getTaxRate(estado, zip);
-    if (rate) {
-      taxAmt   = (adjustedSubtotal + shippingCost) * rate;
-      const pct = (rate * 100).toFixed(2).replace(/\.?0+$/, '');
-      taxLabel  = `Sales Tax ${estado} (${pct}%)`;
-    }
-  }
-
-  const totalFinal = adjustedSubtotal + shippingCost + taxAmt;
-  _gcApplied = (_gcCode && _gcBalance > 0) ? parseFloat(Math.min(_gcBalance, totalFinal).toFixed(2)) : 0;
-  const afterGc = totalFinal - _gcApplied;
-  if (_cpCode && _cpType) {
-    _cpDiscount = _cpIsFreeShip() ? 0
-      : _cpType === 'percent'
-      ? parseFloat((afterGc * _cpAmount / 100).toFixed(2))
-      : parseFloat(Math.min(_cpAmount, afterGc).toFixed(2));
-  } else {
-    _cpDiscount = 0;
-  }
-  const grandTotal = parseFloat((afterGc - _cpDiscount).toFixed(2));
+  const T           = _checkoutTotals(payMethod);
+  // El resumen muestra el subtotal con tarjeta y, si es Zelle, la línea "Descuento Zelle" con la
+  // diferencia contra el precio base (ya redondeado: p. ej. $23 − $22 = $1).
+  const subtotal    = T.cardSubtotal;
+  const zelleDiscount = T.zelleDiscount;
+  const _ship = T.ship, free = _ship.free, shippingCost = T.shipping;
+  const taxAmt = T.tax, taxLabel = T.taxLabel;
+  _gcApplied  = T.gift;
+  _cpDiscount = T.coupon;
+  const grandTotal = T.total;
 
   document.getElementById('coSubtotal').textContent = '$' + subtotal.toFixed(2);
   document.getElementById('coEnvio').textContent    = _ship.quote ? (__LANG === 'en' ? 'Quoted on WhatsApp' : 'Se cotiza por WhatsApp') : (free ? t('store.coFree', 'Gratis') : '$' + shippingCost.toFixed(2));
@@ -2733,17 +2837,19 @@ function renderCheckoutSummary() {
   } else {
     taxLine.style.display = 'none';
   }
-  // El "-4%" de Zelle solo existe si algún producto del carrito trae el recargo con tarjeta
+  // El ahorro de Zelle solo existe si algún producto del carrito trae el recargo con tarjeta
   // (/pub/surcharges del Worker). Sin recargo, Zelle y tarjeta cuestan lo mismo y no se promete.
   const _anySurcharge = cart.some(i => i.hasSurcharge && i.basePrice != null && i.price > i.basePrice);
   // Ahorro de Zelle visible SOLO acá, en el paso de pago (wave 2: ya no hay aviso al abrir un producto).
-  const _zelleSave = cart.reduce((s, i) => s + (i.hasSurcharge && i.basePrice != null ? Math.round((i.price - i.basePrice) * (i.qty || 1) * 100) / 100 : 0), 0);
+  // 30 nov: es la diferencia real entre el total con tarjeta (precios redondeados) y el total
+  // pagando por Zelle (precio base), impuesto incluido — ya no un "-4%" fijo.
+  const _zelleSave = _anySurcharge ? Math.max(0, (_checkoutTotals('square').totalCents - _checkoutTotals('zelle').totalCents) / 100) : 0;
   document.querySelectorAll('.zelle-disc-badge').forEach(el => {
     el.hidden = !_anySurcharge;
     if (_anySurcharge && _zelleSave > 0) {
       const es = el.querySelector('.t-es'), en = el.querySelector('.t-en');
-      if (es) es.textContent = '-4% · ahorras $' + _zelleSave.toFixed(2);
-      if (en) en.textContent = '-4% · save $' + _zelleSave.toFixed(2);
+      if (es) es.textContent = 'Ahorras $' + _zelleSave.toFixed(2);
+      if (en) en.textContent = 'You save $' + _zelleSave.toFixed(2);
     }
   });
   const zelleRow = document.getElementById('coZelleRow');
@@ -2947,23 +3053,14 @@ document.getElementById('zelleBtn').addEventListener('click', async () => {
   const direccion = document.getElementById('coDireccion').value.trim();
   const apto      = document.getElementById('coApto').value.trim();
   if (_isQuoteCountry(paisVal)) return; // países cotizados por WhatsApp: botón oculto (co-intl-mode)
-  const zelleSubtotal = cart.reduce((s, i) => s + (i.hasSurcharge ? i.basePrice : i.price) * (i.qty || 1), 0);
-  // Wave 2: el envío gratis se decide con el subtotal con tarjeta, igual que el carrito.
-  const shippingCost  = _shippingFor(paisVal, _freeShipBase()).cost;
-  let zelleTax = 0;
-  if (paisVal === 'EC') {
-    zelleTax = (zelleSubtotal + shippingCost) * 0.15;
-  } else if (paisVal === 'US' && estadoVal) {
-    const rate = getTaxRate(estadoVal, zipVal);
-    if (rate) zelleTax = (zelleSubtotal + shippingCost) * rate;
-  }
-  const totalFinal = zelleSubtotal + shippingCost + zelleTax;
-  const zelleGcDiscount = (_gcCode && _gcBalance > 0) ? parseFloat(Math.min(_gcBalance, totalFinal).toFixed(2)) : 0;
-  const afterZelleGc = totalFinal - zelleGcDiscount;
-  const zelleCpDiscount = (_cpCode && _cpType)
-    ? (_cpIsFreeShip() ? 0 : parseFloat((_cpType==='percent' ? afterZelleGc*_cpAmount/100 : Math.min(_cpAmount, afterZelleGc)).toFixed(2)))
-    : 0;
-  const totalConGC = parseFloat((afterZelleGc - zelleCpDiscount).toFixed(2));
+  // 30 nov: mismos totales que el resumen y que el Worker (_checkoutTotals).
+  const ZT = _checkoutTotals('zelle');
+  const zelleSubtotal = ZT.subtotal;
+  const shippingCost  = ZT.shipping;
+  const zelleTax      = ZT.tax;
+  const zelleGcDiscount = ZT.gift;
+  const zelleCpDiscount = ZT.coupon;
+  const totalConGC = ZT.total;
 
   _currentOrderNum = generateOrderNum();
   const zelleExtras = [
@@ -3125,14 +3222,7 @@ document.getElementById('payBtn').addEventListener('click', async () => {
 
   const customer = _coSquareCustomer();
 
-  const _subtotal = cart.reduce((s, i) => s + i.price * (i.qty || 1), 0);
   const _shippingCost = _shippingFor(paisVal, _freeShipBase()).cost;
-  const _sqBase = _subtotal + _shippingCost;
-  const _sqGcDiscount = (_gcCode && _gcBalance > 0) ? parseFloat(Math.min(_gcBalance, _sqBase).toFixed(2)) : 0;
-  const _sqAfterGc = _sqBase - _sqGcDiscount;
-  const _sqCpDiscount = (_cpCode && _cpType)
-    ? (_cpIsFreeShip() ? 0 : parseFloat((_cpType==='percent' ? _sqAfterGc*_cpAmount/100 : Math.min(_cpAmount, _sqAfterGc)).toFixed(2)))
-    : 0;
 
   try {
     const resp = await fetch(SQUARE_WORKER_URL, {
@@ -3286,28 +3376,15 @@ function buildWhatsAppUrl(opts = {}) {
   const direccion = document.getElementById('coDireccion').value.trim();
   const notas    = document.getElementById('coNotas').value.trim();
 
-  // Use base price for Zelle (no surcharge), full price for Square
-  const total    = cart.reduce((s, i) => s + (isZelle && i.hasSurcharge ? i.basePrice : i.price) * (i.qty || 1), 0);
-  // Wave 2: envío gratis con el subtotal con tarjeta (misma base que carrito y checkout).
-  const _waShipInfo = _shippingFor(pais, _freeShipBase());
+  // 30 nov: mismos totales que el resumen y que el pedido guardado (_checkoutTotals).
+  const WT       = _checkoutTotals(isZelle ? 'zelle' : 'whatsapp');
+  const total    = WT.subtotal;
+  const _waShipInfo = WT.ship;
   const envio    = _waShipInfo.quote ? (_waEN ? 'to be quoted on WhatsApp' : 'por cotizar por WhatsApp') : (_waShipInfo.free ? (_waEN ? 'Free' : 'Gratis') : '$' + SHIPPING.cost.toFixed(2));
-  const _waShip  = _waShipInfo.cost;
-  // Impuesto — misma lógica que renderCheckoutSummary para que el mensaje cuadre con el resumen
-  const _waPais   = (document.getElementById('coPais').value || '').toUpperCase();
-  const _waEstado = (document.getElementById('coEstado').value || '').toUpperCase();
-  const _waZip    = (document.getElementById('coZip').value || '').trim();
-  let _waTax = 0, _waTaxLabel = '';
-  if (_waPais === 'EC') {
-    _waTax = (total + _waShip) * 0.15;
-    _waTaxLabel = 'IVA Ecuador (15%)';
-  } else if (_waPais === 'US' && _waEstado) {
-    const _waRate = getTaxRate(_waEstado, _waZip);
-    if (_waRate) {
-      _waTax = (total + _waShip) * _waRate;
-      _waTaxLabel = 'Sales Tax ' + _waEstado + ' (' + (_waRate * 100).toFixed(2).replace(/\.?0+$/, '') + '%)';
-    }
-  }
-  const totalFinal = total + _waShip + _waTax;
+  const _waEstado = WT.estado;
+  const _waZip    = WT.zip;
+  const _waTax = WT.tax;
+  const _waTaxLabel = WT.rule ? WT.rule.label : '';
 
   let msg = _waEN ? '✦ *New order CACUSA by Taitus*\n' : '✦ *Nuevo pedido CACUSA by Taitus*\n';
   if (_currentOrderNum) msg += (_waEN ? '*Order #:* ' : '*Pedido #:* ') + _currentOrderNum + '\n';
@@ -3340,18 +3417,15 @@ function buildWhatsAppUrl(opts = {}) {
   if (_waTax > 0) {
     msg += '\n*' + _waTaxLabel + ':* $' + _waTax.toFixed(2);
   }
-  const _waGc = (_gcCode && _gcBalance > 0) ? parseFloat(Math.min(_gcBalance, totalFinal).toFixed(2)) : 0;
+  const _waGc = WT.gift;
   if (_waGc > 0) {
     msg += (_waEN ? '\n*Gift card (' + _gcCode + '):* -$' : '\n*Tarjeta de regalo (' + _gcCode + '):* -$') + _waGc.toFixed(2);
   }
-  const _waAfterGc = totalFinal - _waGc;
-  const _waCp = (_cpCode && _cpType)
-    ? (_cpIsFreeShip() ? 0 : parseFloat((_cpType === 'percent' ? _waAfterGc * _cpAmount / 100 : Math.min(_cpAmount, _waAfterGc)).toFixed(2)))
-    : 0;
+  const _waCp = WT.coupon;
   if (_waCp > 0) {
     msg += (_waEN ? '\n*Coupon (' + _cpCode + '):* -$' : '\n*Cupón (' + _cpCode + '):* -$') + _waCp.toFixed(2);
   }
-  const _waTotalFinal = parseFloat((_waAfterGc - _waCp).toFixed(2));
+  const _waTotalFinal = WT.total;
   msg += (_waEN ? '\n*Total:* $' : '\n*Total:* $') + _waTotalFinal.toFixed(2);
   if (isZelle) {
     msg += _waEN
@@ -3460,25 +3534,16 @@ document.getElementById('waFallbackBtn').addEventListener('click', async e => {
   }
   const direccion  = document.getElementById('coDireccion').value.trim();
   const apto       = document.getElementById('coApto').value.trim();
-  const total      = cart.reduce((s, i) => s + i.price * (i.qty || 1), 0);
-  const waShip     = _shippingFor(pais, _freeShipBase()).cost;
-  // Impuesto — misma lógica que renderCheckoutSummary (el total registrado debe cuadrar con lo que vio el cliente)
-  const waEstadoV  = (document.getElementById('coEstado').value || '').toUpperCase();
-  const waZipV     = (document.getElementById('coZip').value || '').trim();
-  let waTax = 0;
-  if ((pais || '').toUpperCase() === 'EC') {
-    waTax = (total + waShip) * 0.15;
-  } else if ((pais || '').toUpperCase() === 'US' && waEstadoV) {
-    const waRate = getTaxRate(waEstadoV, waZipV);
-    if (waRate) waTax = (total + waShip) * waRate;
-  }
-  const totalFinal = total + waShip + waTax;
-  const waGcDiscount = (_gcCode && _gcBalance > 0) ? parseFloat(Math.min(_gcBalance, totalFinal).toFixed(2)) : 0;
-  const afterWaGc = totalFinal - waGcDiscount;
-  const waCpDiscount = (_cpCode && _cpType)
-    ? (_cpIsFreeShip() ? 0 : parseFloat((_cpType==='percent' ? afterWaGc*_cpAmount/100 : Math.min(_cpAmount, afterWaGc)).toFixed(2)))
-    : 0;
-  const totalConGC   = parseFloat((afterWaGc - waCpDiscount).toFixed(2));
+  // 30 nov: mismos totales que el resumen y que el Worker (_checkoutTotals).
+  const WOT        = _checkoutTotals('whatsapp');
+  const total      = WOT.subtotal;
+  const waShip     = WOT.shipping;
+  const waEstadoV  = WOT.estado;
+  const waZipV     = WOT.zip;
+  const waTax      = WOT.tax;
+  const waGcDiscount = WOT.gift;
+  const waCpDiscount = WOT.coupon;
+  const totalConGC   = WOT.total;
   _currentOrderNum = generateOrderNum();
   const waExtras = [
     waGcDiscount > 0 ? `GC:${_gcCode}(-$${waGcDiscount})` : '',
@@ -3897,7 +3962,7 @@ const _SEO_IMG_DEFAULT = 'https://cacusabytaitus.com/assets/og-image.jpg';
 // armar el par de hreflang recíproco sin importar en qué idioma esté el visitante actual.
 const _STORE_BASE_ES = 'https://cacusabytaitus.com/ui_kits/store/';
 const _STORE_BASE_EN = 'https://cacusabytaitus.com/en/ui_kits/store/';
-// URLs con slug de texto (?p=anillo-doble-gg-ID) en vez de solo el ID largo —
+// URLs con slug de texto (?p=anillo-doble-eslabon-marinero-ID) en vez de solo el ID largo —
 // mejor para SEO sin cambiar el mecanismo de lectura (sigue siendo el ID, el
 // slug es solo el prefijo). _productParam() arma el valor del query param;
 // _extractProductId() lo revierte al leer la URL (todo lo que va después del
