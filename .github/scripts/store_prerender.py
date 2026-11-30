@@ -22,7 +22,7 @@ import struct
 from datetime import datetime, timezone
 from pathlib import Path
 
-from generate_product_schema import js_round2, product_param
+from generate_product_schema import card_price, product_param
 
 IMG_WIDTHS = (320, 640, 960)
 OWN_IMG_RE = re.compile(r'^(?:https://cacusabytaitus\.com)?/ui_kits/store/images/[^/?#"\'<>\s]+\.(?:webp|jpe?g|png)$', re.I)
@@ -186,7 +186,7 @@ def card_view(p, surcharges, now=None):
     base = float(p.get("price") or 0)
     price, original, is_promo = base, None, False
     if surcharges.get(str(p.get("id"))) is True:
-        price = js_round2(base * 1.04)
+        price = card_price(base)  # 30 nov: precio con tarjeta redondeado al dólar
     if _promo_active(p, now):
         original, price, is_promo = base, float(p["promo"]["price"]), True
         tag = p["promo"].get("label") or "Oferta"

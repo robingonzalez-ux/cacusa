@@ -288,12 +288,27 @@ def js_round2(x):
     return math.floor(x * 100 + 0.5) / 100
 
 
+def card_price(base):
+    """Precio con tarjeta (decisión de Robin, 30 nov): base × 1.04 redondeado al DÓLAR ENTERO,
+    mitad hacia arriba (22.88 → 23, 20.80 → 21, 29.12 → 29, 130.00 → 130). Réplica exacta de
+    cardPrice() de la copia compartida en ui_kits/store/app.js y los 2 Workers — en centavos
+    enteros, porque en coma flotante 18.75 × 1.04 (= 19.50, el borde) y 21.5 × 1.04 son trampas."""
+    import math
+    try:
+        cents = math.floor(float(base) * 100 + 0.5)  # = Math.round(base * 100) de JS
+    except (TypeError, ValueError):
+        return 0
+    if cents <= 0:
+        return 0
+    return (cents * 104 + 5000) // 10000
+
+
 def priced(p, surcharges):
-    """Precio que realmente ve la clienta ahora mismo: base + 4% si ese id tiene el recargo
-    activo en KV, igual que hace PRODUCTS.forEach(...) en ui_kits/store/index.html."""
+    """Precio que realmente ve la clienta ahora mismo: card_price() si ese id tiene el recargo
+    activo en KV, igual que _applyPricing() en ui_kits/store/app.js."""
     base = p.get("price", 0)
     if surcharges.get(str(p.get("id"))) is True:
-        return js_round2(float(base) * 1.04)
+        return card_price(base)
     return base
 
 

@@ -243,6 +243,14 @@ Dos patrones conviven en el sitio:
   incluido de antemano — el cliente escribe por WhatsApp qué quiere y cómo,
   y ahí se le da el precio final.
 - **Envío gratis**: desde $90.
+- **Precio con tarjeta (30 nov)**: si el producto tiene el recargo activo, base × 1.04
+  redondeado al dólar entero (mitad hacia arriba: 22.88→23). Una sola fórmula
+  (`cardPrice()` en la "copia compartida" de `ui_kits/store/app.js` ES/EN y de los 2
+  Workers con dinero, `card_price()` en `generate_product_schema.py`, `cardPrice()` en el
+  panel) — cambiar una = cambiar todas. Zelle/transferencia paga el precio base; una promo
+  nunca lleva recargo. El impuesto se calcula en la misma copia compartida, igual que
+  Square (por línea, después de descuentos, redondeo bancario); `config.tax.collectStates`
+  (opcional) limita el sales tax de EE.UU. a esos estados.
 - **Devoluciones**: solo por defecto de fábrica, ventana de 48h desde la
   entrega — nunca devolución estándar por cambio de opinión.
 - **Cacusa Lovers**: club de suscripción mensual, 2 piezas de acero
@@ -277,6 +285,11 @@ Dos patrones conviven en el sitio:
   (referenciado con ruta absoluta `/ui_kits/store/styles.css`, funciona
   igual sin importar la profundidad de carpeta del archivo que lo usa) en
   vez de repetido en cada uno de los ~200 archivos HTML del sitio.
+- **Productos renombrados (30 nov)**: como la URL sale del nombre, renombrar cambia la
+  URL. `data/url_aliases.json` (slug viejo → id, por idioma) hace que
+  `generate_product_pages.py` publique en la ruta vieja una redirección (meta refresh +
+  canonical a la nueva + noindex, fuera del sitemap) en vez de borrarla; las carpetas de
+  un producto renombrado desde el panel se agregan solas a ese archivo.
 - `robots.txt` cubre bots de búsqueda e IA, bloquea `/ui_kits/admin/`,
   `/data/orders.json`, `/preview/`, `/.github/`. Una página nueva no
   necesita entrada explícita salvo que se quiera bloquear.
