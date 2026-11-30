@@ -38,6 +38,8 @@ on:
     branches: [main]
     paths:
       - "data/products.json"
+      # 30 nov: redirecciones de URLs viejas de productos renombrados (generate_product_pages.py).
+      - "data/url_aliases.json"
       # 27 sep: también cuando cambian los generadores o las plantillas de la tienda
       # (las ~204 páginas físicas son copias de ui_kits/store/index.html y en/) — antes
       # un cambio a mano en la plantilla no llegaba a las páginas hasta el próximo
@@ -129,7 +131,7 @@ jobs:
           git config user.email "actions@users.noreply.github.com"
           # index.html y en/index.html: foto horneada del hero del landing (wave 2,
           # generate_noscript_catalog.py, marcadores HERO_IMG).
-          git add ui_kits/store/index.html en/ui_kits/store/index.html sitemap.xml llms.txt \
+          git add ui_kits/store/index.html en/ui_kits/store/index.html sitemap.xml llms.txt data/url_aliases.json \
                   index.html en/index.html \
                   ui_kits/store/app.js en/ui_kits/store/app.js \
                   ui_kits/store/producto en/ui_kits/store/producto \
