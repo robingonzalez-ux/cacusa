@@ -1,0 +1,11 @@
+{
+  "_comment": "URLs viejas de productos renombrados: por idioma, carpeta vieja de producto/ -> id del producto. generate_product_pages.py publica ahi una redireccion a la URL actual (noindex, fuera del sitemap). Se agregan solas al renombrar un producto; borrar una entrada vuelve a dar 404 en esa URL.",
+  "es": {
+    "anillo-doble-gg-1": "1",
+    "gg-1782309956499": "1782309956499"
+  },
+  "en": {
+    "double-gg-ring-1": "1",
+    "gg-1782309956499": "1782309956499"
+  }
+}

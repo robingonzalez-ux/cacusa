@@ -589,6 +589,90 @@ def write_if_changed(path: Path, content: str) -> bool:
     return True
 
 
+# ─── URLs viejas de productos renombrados (30 nov) ───────────────────────────────────────
+# La URL de un producto sale del slug de su nombre (product_param), así que renombrarlo cambia
+# la URL — y remove_stale_dirs() borraba la carpeta vieja (404 para Google, enlaces compartidos
+# y anuncios). data/url_aliases.json guarda, por idioma, "slug viejo → id del producto"; por cada
+# alias se publica en la ruta vieja una página mínima que redirige a la URL ACTUAL del producto
+# (meta refresh + canonical a la nueva + noindex). Va por id, no por URL: si el producto se
+# vuelve a renombrar, el alias sigue apuntando bien. Fuera del sitemap (solo lista productos).
+# Además, si en una corrida aparece una carpeta "<slug>-<id>" de un producto que sigue en el
+# catálogo con otro slug (lo renombraron desde el panel), se agrega sola al archivo de alias.
+ALIASES_JSON = ROOT / "data" / "url_aliases.json"
+_ID_SUFFIX_RE = re.compile(r"(?:^|-)(\d+)$")
+
+
+def load_aliases():
+    try:
+        data = json.loads(ALIASES_JSON.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        data = {}
+    if not isinstance(data, dict):
+        data = {}
+    out = {"_comment": data.get("_comment") or "", "es": {}, "en": {}}
+    for lang in ("es", "en"):
+        src = data.get(lang)
+        if isinstance(src, dict):
+            out[lang] = {str(k): str(v) for k, v in src.items() if re.fullmatch(r"[a-z0-9-]{1,80}", str(k)) and re.fullmatch(r"\d{1,20}", str(v))}
+    return out
+
+
+def save_aliases(aliases):
+    payload = {"_comment": aliases.get("_comment") or ALIASES_COMMENT, "es": dict(sorted(aliases["es"].items())), "en": dict(sorted(aliases["en"].items()))}
+    text = json.dumps(payload, ensure_ascii=False, indent=2) + "\n"
+    if not ALIASES_JSON.exists() or ALIASES_JSON.read_text(encoding="utf-8") != text:
+        ALIASES_JSON.write_text(text, encoding="utf-8")
+        return True
+    return False
+
+
+ALIASES_COMMENT = ("URLs viejas de productos renombrados: por idioma, carpeta vieja de producto/ -> id del producto. "
+                   "generate_product_pages.py publica ahi una redireccion a la URL actual (noindex, fuera del sitemap). "
+                   "Se agregan solas al renombrar un producto; borrar una entrada vuelve a dar 404 en esa URL.")
+
+
+def redirect_page_html(target_url, lang, name):
+    """Página mínima en la URL vieja: canonical a la nueva, noindex, meta refresh inmediato y
+    location.replace() (no deja la URL vieja en el historial). Sin el CSS/JS de la tienda."""
+    t = attr_esc(target_url)
+    label = attr_esc(name or "")
+    if lang == "en":
+        title, text, link = f"{label} — CACUSA by Taitus", "This piece has a new address.", "Go to the piece"
+    else:
+        title, text, link = f"{label} — CACUSA by Taitus", "Esta pieza tiene una nueva dirección.", "Ir a la pieza"
+    target_js = json_for_script_tag(target_url)
+    return (
+        "<!DOCTYPE html>\n"
+        f'<html lang="{lang}">\n<head>\n<meta charset="utf-8">\n'
+        f'<meta name="viewport" content="width=device-width, initial-scale=1">\n'
+        f"<title>{title}</title>\n"
+        f'<meta name="robots" content="noindex, follow">\n'
+        f'<link rel="canonical" href="{t}">\n'
+        f'<meta http-equiv="refresh" content="0; url={t}">\n'
+        f"<script>location.replace({target_js});</script>\n"
+        "</head>\n<body>\n"
+        f'<p>{text} <a href="{t}">{link}</a></p>\n'
+        "</body>\n</html>\n"
+    )
+
+
+def capture_renamed_dirs(base_dir: Path, expected: set, lang: str, aliases: dict, product_ids: set) -> bool:
+    """Carpetas "<slug>-<id>" que sobran pero cuyo id sigue en el catálogo: el producto se
+    renombró. Se agregan a los alias (en vez de borrarlas) para que la URL vieja no dé 404."""
+    if not base_dir.exists():
+        return False
+    added = False
+    for child in sorted(base_dir.iterdir()):
+        if not child.is_dir() or child in expected or child.name in aliases[lang]:
+            continue
+        m = _ID_SUFFIX_RE.search(child.name)
+        if m and m.group(1) in product_ids and re.fullmatch(r"[a-z0-9-]{1,80}", child.name):
+            aliases[lang][child.name] = m.group(1)
+            print(f"URL vieja de producto renombrado, queda como redirección: {child}")
+            added = True
+    return added
+
+
 def remove_stale_dirs(base_dir: Path, expected: set) -> int:
     """Borra las carpetas de producto/categoría que ya no corresponden a nada en
     data/products.json (producto eliminado, o categoría renombrada/quitada) —
@@ -617,6 +701,9 @@ def main():
 
     changed_any = False
     written_dirs = set()
+    aliases = load_aliases()
+    product_ids = {str(p.get("id")) for p in products if p.get("id") is not None}
+    by_id = {str(p.get("id")): p for p in products if p.get("id") is not None}
     for target in TARGETS:
         base_html = target["base"].read_text(encoding="utf-8")
         lang = target["lang"]
@@ -653,11 +740,24 @@ def main():
             written_dirs.add(out_path.parent)
             expected_coleccion.add(out_path.parent)
 
+        # URLs viejas de productos renombrados → redirección (ver load_aliases()).
+        capture_renamed_dirs(store_root / "producto", expected_producto, lang, aliases, product_ids)
+        for old_slug, pid in sorted(aliases[lang].items()):
+            p = by_id.get(pid)
+            old_dir = store_root / "producto" / old_slug
+            if p is None or old_dir in expected_producto:
+                continue  # producto eliminado (la carpeta se borra) o el slug volvió a ser el actual
+            name = (p.get("name_en") or p.get("name")) if lang == "en" else p.get("name")
+            page = redirect_page_html(product_page_url(p, lang, store_path), lang, name)
+            changed_any = write_if_changed(old_dir / "index.html", page) or changed_any
+            expected_producto.add(old_dir)
+
         removed = remove_stale_dirs(store_root / "producto", expected_producto)
         removed += remove_stale_dirs(store_root / "categoria", expected_categoria)
         removed += remove_stale_dirs(store_root / "coleccion", expected_coleccion)
         changed_any = changed_any or removed > 0
 
+    changed_any = save_aliases(aliases) or changed_any
     print(f"{len(written_dirs)} páginas estáticas generadas/verificadas ({'con cambios' if changed_any else 'sin cambios'}).")
     if "--check" in sys.argv:
         sys.exit(1 if changed_any else 0)
