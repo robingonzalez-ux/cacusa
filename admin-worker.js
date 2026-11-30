@@ -520,6 +520,7 @@ export default {
       if (path.endsWith('/stock/history'))    return await handleStockHistory(body, env, allowOrigin);
       if (path.endsWith('/reviews/list'))     return await handleReviewsList(body, env, allowOrigin);
       if (path.endsWith('/reviews/moderate')) return await handleReviewsModerate(body, env, allowOrigin, session);
+      if (path.endsWith('/reviews/pending'))  return await handleReviewsPending(env, allowOrigin);
       if (path.endsWith('/upload'))    return await handleUpload(body, env, allowOrigin, session);
       if (path.endsWith('/giftcard/create'))     return await handleGcCreate(body, env, allowOrigin, session);
       if (path.endsWith('/giftcard/list'))       return await handleGcList(env, allowOrigin);
@@ -3637,6 +3638,36 @@ async function handleReviewsList(body, env, origin) {
   const byProduct = {};
   for (const [pid, revs] of Object.entries(tree || {})) if (REVIEW_KEY_RE.test(pid)) byProduct[pid] = asList(revs);
   return ok({ ok: true, byProduct }, origin);
+}
+// POST /reviews/pending (sesión) — la bandeja central: las reseñas SIN aprobar de TODOS los
+// productos en una sola lectura de Firebase, más recientes primero. Solo lectura: aprobar o
+// eliminar sigue siendo únicamente /reviews/moderate. Texto recortado y sin emojis de color;
+// máx. REVIEWS_PENDING_MAX en la respuesta (el total real va en `total`).
+const REVIEWS_PENDING_MAX = 100;
+const REVIEWS_PENDING_COMMENT_MAX = 600;
+async function handleReviewsPending(env, origin) {
+  if (!fbConf(env)) return err('FB_DB_SECRET no configurado en cacusa-admin', 503, origin);
+  let tree;
+  try { tree = await reviewsFetchTree(env); } catch (e) { return err('No se pudieron leer las reseñas (' + e.message + ')', 502, origin); }
+  const items = [];
+  for (const [pid, revs] of Object.entries(tree && typeof tree === 'object' ? tree : {})) {
+    if (!REVIEW_KEY_RE.test(pid) || !revs || typeof revs !== 'object') continue;
+    for (const [key, v] of Object.entries(revs)) {
+      if (!REVIEW_KEY_RE.test(key) || !v || typeof v !== 'object' || v.approved !== false) continue;
+      items.push({
+        productId: pid,
+        key,
+        name: reviewText(v.name, REVIEW_NAME_MAX) || 'Anónimo',
+        rating: Math.min(5, Math.max(1, Math.round(Number(v.rating) || 5))),
+        comment: reviewText(v.comment, REVIEWS_PENDING_COMMENT_MAX),
+        date: reviewDateOk(v.date),
+        lang: v.lang === 'en' ? 'en' : 'es',
+      });
+    }
+  }
+  // Firebase genera las llaves push en orden cronológico: desempata las del mismo día.
+  items.sort((a, b) => (b.date || '').localeCompare(a.date || '') || (b.key < a.key ? -1 : b.key > a.key ? 1 : 0));
+  return ok({ ok: true, total: items.length, truncated: items.length > REVIEWS_PENDING_MAX, reviews: items.slice(0, REVIEWS_PENDING_MAX) }, origin);
 }
 // POST /reviews/moderate (sesión) {productId, reviewId, action:'approve'|'delete'} — y rehace la
 // copia pública en el momento (la tienda la ve en ≤5 min por la caché del navegador/CDN).
