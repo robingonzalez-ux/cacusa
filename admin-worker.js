@@ -1086,6 +1086,234 @@ async function migrateLegacyLeadsIfNeeded(env) {
 // `order.productos` acá (con `qty`, no un item por unidad como en Square).
 const CATALOG_URL = 'https://cacusabytaitus.com/data/products.json';
 function js_round2(n) { return Math.round(n * 100) / 100; }
+
+// ── Impuesto de pedidos Zelle/WhatsApp (30 nov) ──────────────────────────────────────────
+// Antes el impuesto de un pedido público venía del navegador (acotado a un 12%). Ahora se
+// calcula acá, con las MISMAS tablas y el mismo cálculo que square-payment-worker.js (copia
+// exacta: tablas de abajo + la copia compartida) — así un pedido por Zelle/WhatsApp guarda el
+// mismo impuesto que vio la clienta y el que habría cobrado Square con tarjeta.
+// Tasas de impuesto estatal base USA (AK, DE, MT, NH, OR = 0%, no incluidos)
+const US_STATE_TAX = {
+  AL:0.04,  AZ:0.056,  AR:0.065,  CA:0.0725, CO:0.029,  CT:0.0635,
+  FL:0.07,  GA:0.04,   HI:0.04,   ID:0.06,   IL:0.0625, IN:0.07,
+  IA:0.06,  KS:0.065,  KY:0.06,   LA:0.0445, ME:0.055,  MD:0.06,
+  MA:0.0625,MI:0.06,   MN:0.06875,MS:0.07,   MO:0.04225,NE:0.055,
+  NV:0.0685,NJ:0.06625,NM:0.05,   NY:0.04,   NC:0.0475, ND:0.05,
+  OH:0.0575,OK:0.045,  PA:0.06,   RI:0.07,   SC:0.06,   SD:0.045,
+  TN:0.07,  TX:0.0625, UT:0.0485, VT:0.06,   VA:0.053,  WA:0.065,
+  WV:0.06,  WI:0.05,   WY:0.04,   DC:0.06
+};
+// Tasa combinada (estado+local) por prefijo ZIP — principales metros de USA
+const ZIP_TAX = {
+  // FLORIDA (base 6% + surtax condado)
+  '320':0.075,'321':0.070,'322':0.075,'323':0.075,'324':0.075,'325':0.075,
+  '326':0.065,'327':0.065,'328':0.065,'329':0.070,
+  '330':0.070,'331':0.070,'332':0.070,'333':0.070,'334':0.070,
+  '335':0.075,'336':0.075,'337':0.070,'338':0.070,'339':0.065,
+  '340':0.075,'341':0.070,'342':0.070,
+  '344':0.065,'345':0.070,'346':0.070,'347':0.070,'348':0.070,'349':0.070,
+  // NEW YORK
+  '100':0.08875,'101':0.08875,'102':0.08875,'103':0.08875,'104':0.08875,
+  '110':0.08875,'111':0.08875,'113':0.08875,'114':0.08875,'116':0.08875,
+  '105':0.08375,'106':0.08375,'107':0.08750,'108':0.08625,'109':0.08625,
+  '115':0.08625,'117':0.08625,'118':0.08625,'119':0.08625,
+  '120':0.080,'121':0.080,'122':0.080,'123':0.080,'124':0.080,'125':0.080,
+  '126':0.080,'127':0.080,'128':0.080,'129':0.080,'130':0.080,'131':0.080,
+  '132':0.080,'133':0.080,'134':0.080,'135':0.080,'136':0.080,'137':0.080,
+  '138':0.080,'139':0.080,'140':0.080,'141':0.080,'142':0.080,'143':0.080,
+  '144':0.080,'145':0.080,'146':0.080,'147':0.080,'148':0.080,'149':0.080,
+  // CALIFORNIA
+  '900':0.0950,'901':0.1025,'902':0.1000,'903':0.1025,'904':0.1025,
+  '905':0.1025,'906':0.1025,'907':0.1025,'908':0.1025,
+  '910':0.0950,'911':0.1025,'912':0.1025,'913':0.0975,'914':0.0975,
+  '915':0.0950,'916':0.0875,'917':0.0950,'918':0.0825,
+  '919':0.0775,'920':0.0775,'921':0.0775,'922':0.0775,'923':0.0775,'924':0.0775,
+  '925':0.0975,'926':0.0775,'927':0.0775,'928':0.0775,
+  '930':0.0775,'931':0.0775,'932':0.0775,'933':0.0775,'934':0.0775,'935':0.0775,
+  '940':0.0863,'941':0.0863,'942':0.0863,'943':0.0913,
+  '944':0.0925,'945':0.1025,'946':0.1025,'947':0.1025,'948':0.0925,'949':0.0875,
+  '950':0.0925,'951':0.0925,'952':0.0925,
+  '953':0.0725,'954':0.0725,'955':0.0725,'956':0.0725,'957':0.0725,
+  '958':0.0725,'959':0.0725,'960':0.0725,'961':0.0725,
+  // ILLINOIS
+  '606':0.1025,'607':0.1025,'608':0.1025,
+  '600':0.0800,'601':0.0800,'602':0.0800,'603':0.0800,'604':0.0800,'605':0.0875,
+  '609':0.0725,'610':0.0725,'611':0.0725,'612':0.0725,'613':0.0725,'614':0.0725,
+  '615':0.0725,'616':0.0725,'617':0.0725,'618':0.0725,'619':0.0725,
+  '620':0.0725,'621':0.0725,'622':0.0725,'623':0.0725,'624':0.0725,
+  '625':0.0725,'626':0.0725,'627':0.0725,'628':0.0725,'629':0.0725,
+  // TEXAS
+  '750':0.0825,'751':0.0825,'752':0.0825,'753':0.0825,'754':0.0825,
+  '755':0.0825,'756':0.0825,'757':0.0825,'758':0.0825,'759':0.0825,
+  '760':0.0825,'761':0.0825,'762':0.0825,'763':0.0825,'764':0.0825,
+  '765':0.0825,'766':0.0825,'767':0.0825,'768':0.0825,'769':0.0825,
+  '770':0.0825,'771':0.0825,'772':0.0825,'773':0.0825,'774':0.0825,
+  '775':0.0825,'776':0.0825,'777':0.0825,'778':0.0825,'779':0.0825,
+  '780':0.0825,'781':0.0825,'782':0.0825,'783':0.0825,'784':0.0825,
+  '785':0.0825,'786':0.0825,'787':0.0825,'788':0.0825,'789':0.0825,
+  '790':0.0825,'791':0.0825,'792':0.0825,'793':0.0825,'794':0.0825,
+  '795':0.0825,'796':0.0825,'797':0.0825,'798':0.0825,'799':0.0825,
+  // WASHINGTON
+  '980':0.1025,'981':0.1025,'982':0.1025,
+  '983':0.0890,'984':0.0890,'985':0.0890,'986':0.0890,
+  '988':0.0890,'989':0.0890,'990':0.0890,'991':0.0890,'992':0.0890,
+  '993':0.0860,'994':0.0860,
+  // COLORADO
+  '800':0.0888,'801':0.0861,'802':0.0881,'803':0.0630,'804':0.0630,'805':0.0815,
+  // LOUISIANA
+  '700':0.0995,'701':0.0995,'702':0.0995,'703':0.0995,'704':0.0995,
+  '705':0.0945,'706':0.0945,'707':0.0945,'708':0.0945,
+  '710':0.0945,'711':0.0945,'712':0.0945,'713':0.0945,'714':0.0945,
+  // TENNESSEE
+  '370':0.0975,'371':0.0975,'372':0.0975,'373':0.0975,'374':0.0975,
+  '375':0.0975,'376':0.0975,'377':0.0975,'378':0.0975,'379':0.0975,
+  '380':0.0975,'381':0.0975,'382':0.0975,'383':0.0975,'384':0.0975,'385':0.0975,
+  // GEORGIA
+  '300':0.0875,'301':0.0875,'302':0.0875,'303':0.0875,'304':0.0875,'305':0.0875,
+  '306':0.0800,'307':0.0800,'308':0.0800,'309':0.0800,'310':0.0800,'311':0.0800,
+  '312':0.0800,'313':0.0800,'314':0.0800,'315':0.0800,'316':0.0800,'317':0.0800,
+  '318':0.0800,'319':0.0800,
+  // NEVADA
+  '889':0.08375,'890':0.08375,'891':0.08375,
+  '893':0.0773,'894':0.0773,'895':0.0773,'896':0.0773,'897':0.0773,'898':0.0773,
+  // ARIZONA
+  '850':0.0860,'851':0.0860,'852':0.0860,'853':0.0860,'854':0.0860,'855':0.0860,
+  '856':0.0870,'857':0.0870,'859':0.0560,'860':0.0560,'865':0.0861,
+  // ALABAMA
+  '350':0.100,'351':0.100,'352':0.100,'353':0.100,'354':0.100,'355':0.100,
+  '356':0.080,'357':0.090,'358':0.080,'359':0.090,
+  '360':0.100,'361':0.100,'362':0.080,'363':0.080,'364':0.080,
+  '365':0.090,'366':0.090,'367':0.080,'368':0.080,'369':0.080,
+  // OKLAHOMA
+  '730':0.085,'731':0.085,'734':0.085,'735':0.085,'736':0.085,
+  '737':0.085,'738':0.085,'739':0.085,
+  '740':0.0865,'741':0.0865,'743':0.0865,
+  '744':0.085,'745':0.085,'746':0.085,'747':0.085,'748':0.085,'749':0.085,
+  // MISSOURI
+  '630':0.0924,'631':0.0924,'632':0.0924,
+  '633':0.0575,'634':0.0575,'635':0.0575,'636':0.0575,'637':0.0575,'638':0.0575,'639':0.0575,
+  '640':0.0860,'641':0.0860,
+  '644':0.0575,'645':0.0575,'646':0.0575,'647':0.0575,'648':0.0575,'649':0.0575,
+  '650':0.0723,'651':0.0723,
+  '652':0.0575,'653':0.0575,'654':0.0575,'655':0.0575,'656':0.0575,'657':0.0575,'658':0.0575
+};
+function getTaxRate(state, zip) {
+  if (!state) return null;
+  if (zip && zip.length >= 3) {
+    const r = ZIP_TAX[zip.substring(0, 3)];
+    if (r != null) return r;
+  }
+  return US_STATE_TAX[state] || null;
+}
+
+// ── Precio con tarjeta + impuesto: COPIA COMPARTIDA (decisiones de Robin, 30 nov) ──────────
+// Idéntica en ui_kits/store/app.js, en/ui_kits/store/app.js, square-payment-worker.js y
+// admin-worker.js (cardPrice también en el panel y card_price() en los generadores de CI).
+// Si se cambia una, se cambian todas: si no, el total que ve la clienta, el que cobra Square
+// y el que valida el Worker dejan de coincidir (y el Worker rechaza o recalcula el pedido).
+
+// cardPrice(): precio con tarjeta = base × 1.04 redondeado al DÓLAR ENTERO, mitad hacia arriba
+// (22.88 → 23, 20.80 → 21, 29.12 → 29, 130.00 → 130). Se calcula en centavos enteros porque en
+// coma flotante 18.75 × 1.04 (= 19.50 justo, el borde) y 21.5 × 1.04 (= 22.360000000000003)
+// son trampas. Zelle/transferencia paga el precio base; una promo activa nunca lleva recargo.
+function cardPrice(base) {
+  const cents = Math.round(Number(base) * 100);
+  if (!Number.isFinite(cents) || cents <= 0) return 0;
+  return Math.floor((cents * 104 + 5000) / 10000);
+}
+
+// Impuesto como lo calcula Square (Orders API, impuesto ADDITIVE en porcentaje): por línea,
+// sobre el monto de la línea DESPUÉS de sus descuentos, redondeo bancario (mitad al par) al
+// centavo, y el impuesto total es la suma de las líneas. Los descuentos (cupón, tarjeta de
+// regalo) van ANTES del impuesto, como los aplica Square. Para que el reparto de un descuento
+// entre líneas no dependa del de Square, cada línea lleva su propia parte (applied_discounts
+// por línea en la orden de Square): así este cálculo y el de Square son el mismo.
+// Tasas en millonésimas enteras (0.08875 → 88750): nada se multiplica en coma flotante.
+const EC_IVA_MICROS = 150000; // IVA Ecuador 15%
+function taxRateMicros(rate) {
+  const m = Math.round(Number(rate) * 1e6);
+  return Number.isFinite(m) && m > 0 ? m : 0;
+}
+function taxPercentString(micros) { return String(+(micros / 10000).toFixed(4)); }
+function roundHalfEvenDiv(n, d) {
+  const q = Math.floor(n / d), r = n - q * d;
+  if (r * 2 > d) return q + 1;
+  if (r * 2 < d) return q;
+  return q % 2 === 0 ? q : q + 1;
+}
+// Reparte `cents` entre las líneas en proporción a su monto: piso para cada una y los centavos
+// que sobran, de a uno, a las de mayor resto (a igual resto, la primera). Nunca más que la línea.
+function apportionCents(lineCents, cents) {
+  const total = lineCents.reduce((s, c) => s + c, 0);
+  const out = lineCents.map(() => 0);
+  if (!(cents > 0) || !(total > 0)) return out;
+  const amt = Math.min(cents, total);
+  const rest = lineCents.map((c, i) => { const n = c * amt; out[i] = Math.floor(n / total); return { i, r: n - out[i] * total }; });
+  let left = amt - out.reduce((s, c) => s + c, 0);
+  rest.sort((a, b) => (b.r - a.r) || (a.i - b.i));
+  for (let k = 0; left > 0 && k < rest.length; k++) {
+    if (out[rest[k].i] < lineCents[rest[k].i]) { out[rest[k].i]++; left--; }
+  }
+  return out;
+}
+// Regla de impuesto para un destino: Ecuador IVA 15% siempre; EE.UU. por ZIP/estado
+// (getTaxRate) y, si config.tax.collectStates es una lista, SOLO en esos estados (lo decide el
+// contador; sin la lista, todos los estados, como siempre). null = no se cobra impuesto.
+function taxRuleFor(country, state, zip, collectStates) {
+  const cc = String(country || '').toUpperCase();
+  if (cc === 'EC') return { micros: EC_IVA_MICROS, name: 'IVA Ecuador', label: 'IVA Ecuador (15%)' };
+  if (cc !== 'US') return null;
+  const st = String(state || '').toUpperCase();
+  if (!st) return null;
+  if (Array.isArray(collectStates) && !collectStates.some(s => String(s).toUpperCase() === st)) return null;
+  const micros = taxRateMicros(getTaxRate(st, String(zip || '')));
+  if (!micros) return null;
+  return { micros, name: 'Sales Tax ' + st, label: 'Sales Tax ' + st + ' (' + taxPercentString(micros) + '%)' };
+}
+// Cupón sobre el monto ANTES de impuesto (productos + envío): porcentaje redondeado al centavo
+// (mitad hacia arriba) o monto fijo, con tope. 'freeship' no descuenta acá: anula el envío.
+function couponCentsFor(type, amount, preTaxCents) {
+  if (!(preTaxCents > 0)) return 0;
+  if (type === 'percent') return Math.min(preTaxCents, Math.round(preTaxCents * (Number(amount) || 0) / 100));
+  if (type === 'fixed') return Math.min(preTaxCents, Math.max(0, Math.round((Number(amount) || 0) * 100)));
+  return 0;
+}
+// Plan del pedido. lineCents: una entrada por UNIDAD (la tienda expande las cantidades) y el
+// envío al final; couponCents/giftCents: descuentos ya calculados (la tarjeta de regalo cubre
+// como mucho lo que queda después del cupón); rule: taxRuleFor(...) o null; taxable: opcional,
+// un booleano por línea (sin él, todas pagan impuesto — productos Y envío, como siempre).
+function orderTaxPlan(lineCents, couponCents, giftCents, rule, taxable) {
+  const sum = a => a.reduce((s, c) => s + c, 0);
+  const cpShares = apportionCents(lineCents, couponCents);
+  const afterCp = lineCents.map((c, i) => c - cpShares[i]);
+  const gcShares = apportionCents(afterCp, giftCents);
+  const taxes = afterCp.map((c, i) => (rule && rule.micros && (!taxable || taxable[i])
+    ? roundHalfEvenDiv((c - gcShares[i]) * rule.micros, 1e6) : 0));
+  const grossCents = sum(lineCents), cp = sum(cpShares), gc = sum(gcShares), taxCents = sum(taxes);
+  return { cpShares, gcShares, taxes, grossCents, couponCents: cp, giftCents: gc, taxCents, totalCents: grossCents - cp - gc + taxCents };
+}
+// ── fin de la copia compartida ───────────────────────────────────────────────────────────
+
+// Envío con impuesto: hoy SÍ (productos + envío, el comportamiento de siempre). En la orden de
+// Square el envío es una línea más y el impuesto se aplica línea por línea (scope LINE_ITEM +
+// applied_taxes), así que pasarlo a false lo saca del impuesto en Square Y en este cálculo a la
+// vez. Misma constante en admin-worker.js y en la tienda (app.js).
+const SHIPPING_TAXABLE = true;
+
+
+// Recargos de tarjeta (KV `surcharges`, los prende/apaga el panel) — un mapa {id: true}.
+async function loadSurchargesMap(env) {
+  if (!env.CACUSA_KV) return {};
+  const raw = await env.CACUSA_KV.get('surcharges');
+  if (!raw) return {};
+  try { const m = JSON.parse(raw); return m && typeof m === 'object' ? m : {}; } catch { return {}; }
+}
+// Precio con tarjeta que muestra la tienda: promo activa tal cual (nunca recargada), si no
+// cardPrice() cuando el producto tiene recargo, si no el precio base.
+function storeCardPrice(prod, surcharges) {
+  const basePrice = resolveBasePrice(prod);
+  return (!isPromoActive(prod) && surcharges && surcharges[String(prod.id)] === true) ? cardPrice(basePrice) : basePrice;
+}
 // Auditoría (20 sep, F11): el checkout nunca leía prod.promo — siempre cobraba el
 // precio base aunque la tienda le mostrara a la clienta el precio con descuento de
 // una promoción activa (mismo criterio que ui_kits/store/index.html usa para decidir
@@ -1109,7 +1337,10 @@ async function fetchCatalogForOrderValidation() {
         const products = Array.isArray(data) ? data : (data.products || []);
         const combos = Array.isArray(data.combos) ? data.combos : [];
         const shipping = (data.config && data.config.shipping) || { freeThreshold: 90, cost: 10 };
-        return { products, combos, shipping };
+        // 30 nov: config.tax.collectStates (opcional) — mismo criterio que square-payment-worker.js.
+        const collectStates = (data.config && data.config.tax && Array.isArray(data.config.tax.collectStates))
+          ? data.config.tax.collectStates : null;
+        return { products, combos, shipping, collectStates };
       }
     } catch (e) { /* reintenta una vez, ver abajo */ }
     if (attempt === 0) await new Promise((r) => setTimeout(r, 300));
@@ -1144,18 +1375,19 @@ function isPromoActive(prod) {
 const ORDER_MAX_LINES = 50;
 const ORDER_MAX_QTY_PER_LINE = 20;
 
-async function validatePublicOrderProducts(productos, env, idioma) {
+// 30 nov: `zelle` = el pedido se paga por Zelle/transferencia → cada línea guarda el precio
+// BASE (lo que la clienta ve y paga, sin recargo), como hace la tienda; antes se guardaba el
+// precio con tarjeta. El umbral de envío gratis sigue usando el precio con tarjeta
+// (`cardSubtotal`, una sola base en todo el sitio — wave 2).
+async function validatePublicOrderProducts(productos, env, idioma, opts = {}) {
   if (!Array.isArray(productos) || productos.length > ORDER_MAX_LINES) {
     throw new Error(`El carrito no puede tener más de ${ORDER_MAX_LINES} líneas`);
   }
   const catalog = await fetchCatalogForOrderValidation();
   if (!catalog) throw new Error('catálogo no disponible, intentá de nuevo en un momento');
 
-  let surcharges = {};
-  if (env.CACUSA_KV) {
-    const raw = await env.CACUSA_KV.get('surcharges');
-    if (raw) try { surcharges = JSON.parse(raw); } catch {}
-  }
+  const surcharges = await loadSurchargesMap(env);
+  const cardPrices = [];
   const productMap = new Map(catalog.products.map(p => [String(p.id), p]));
   const comboMap = new Map(catalog.combos.map(c => [String(c.id), c]));
 
@@ -1172,6 +1404,7 @@ async function validatePublicOrderProducts(productos, env, idioma) {
       // de productos sueltos) — inofensivo hoy porque el catálogo real no tiene ningún
       // combo, pero cierra el hueco para cuando se agregue el primero.
       if (combo.available === false) throw new Error(`Combo no disponible: ${combo.name || item.id}`);
+      cardPrices.push(combo.price);
       return { ...item, qty: safeQty, name: combo.name, price: combo.price };
     }
     const prod = productMap.get(String(item.id));
@@ -1179,16 +1412,19 @@ async function validatePublicOrderProducts(productos, env, idioma) {
     if (prod.available === false) throw new Error(`Producto no disponible: ${prod.name || item.id}`);
     const basePrice = resolveBasePrice(prod);
     // Auditoría (22 sep, S08): nunca recargar un precio que ya viene de una promo activa.
-    const price = (!isPromoActive(prod) && surcharges[String(prod.id)] === true)
-      ? js_round2(basePrice * 1.04) : basePrice;
+    // 30 nov: precio con tarjeta redondeado al dólar entero (cardPrice, copia compartida).
+    const cardP = storeCardPrice(prod, surcharges);
+    cardPrices.push(cardP);
+    const price = opts.zelle ? basePrice : cardP;
     // Auditoría (22 sep, S03): el nombre siempre sale del catálogo real, nunca del que
     // manda el cliente — antes se conservaba `item.name` tal cual, sin comparar contra
     // el producto real que ese id identifica.
     const name = (idioma === 'en' && prod.name_en) ? prod.name_en : prod.name;
     return { ...item, qty: safeQty, name, price };
   });
-  const subtotal = validated.reduce((s, p) => s + p.price * p.qty, 0);
-  return { productos: validated, subtotal, shipping: catalog.shipping };
+  const subtotal = js_round2(validated.reduce((s, p) => s + p.price * p.qty, 0));
+  const cardSubtotal = js_round2(validated.reduce((s, p, i) => s + cardPrices[i] * p.qty, 0));
+  return { productos: validated, subtotal, cardSubtotal, shipping: catalog.shipping, collectStates: catalog.collectStates || null };
 }
 
 async function sha256Hex(str) {
@@ -1246,13 +1482,16 @@ async function handleOrder(body, env, origin, ctx, request) {
   // no respondía (dejaba pasar precio/cantidad del cliente tal cual); ahora
   // validatePublicOrderProducts() lanza si el catálogo no se pudo traer, y acá se
   // traduce en rechazar el pedido — nunca se acepta un precio no verificado.
-  let recalcSubtotal = null, recalcShipping = null, quoteShipping = false;
+  let recalcSubtotal = null, recalcCardSubtotal = null, recalcShipping = null, quoteShipping = false, collectStates = null;
+  let pubTax = null; // pedido público: líneas + cupón + regla de impuesto, para recalcular con la tarjeta de regalo
   if (!trusted) {
     try {
-      const validated = await validatePublicOrderProducts(order.productos, env, order.cliente && order.cliente.idioma);
+      const validated = await validatePublicOrderProducts(order.productos, env, order.cliente && order.cliente.idioma, { zelle: order.pago === 'Zelle' });
       order.productos = validated.productos;
       recalcSubtotal = validated.subtotal;
+      recalcCardSubtotal = validated.cardSubtotal;
       recalcShipping = validated.shipping;
+      collectStates = validated.collectStates;
     } catch (e) {
       return err('No se pudo validar el carrito: ' + e.message, 400, origin);
     }
@@ -1260,12 +1499,12 @@ async function handleOrder(body, env, origin, ctx, request) {
     // Auditoría de integridad (19 sep, F02): total/subtotal/envío ya no se toman tal
     // cual los manda el cliente — se recalculan desde los productos YA validados, el
     // cupón (si hay uno, con la misma couponIsValid() que ya usa /coupon/validate) y
-    // el umbral de envío gratis real. El impuesto SÍ sigue viniendo del cliente
-    // (replicar acá la tabla completa de impuesto por estado/ZIP de
-    // square-payment-worker.js duplicaría ~150 líneas de tasas) pero se acota a un
-    // tope sano (12%, por encima de cualquier tasa combinada real de EE.UU.) en vez
-    // de aceptarlo sin límite — cierra el caso concreto reproducido por la auditoría
-    // (total −9 con un producto de $100 en el catálogo) sin replicar todo ese motor.
+    // el umbral de envío gratis real.
+    // 30 nov: el impuesto TAMBIÉN se recalcula acá (antes venía del navegador, acotado a un
+    // 12%), con las mismas tablas y el mismo cálculo que square-payment-worker.js: por línea
+    // (una por unidad, envío al final), después del cupón, redondeo bancario por línea
+    // (orderTaxPlan). Un pedido de una tienda vieja (precios sin redondear, impuesto calculado
+    // a la antigua) se guarda igual, con los montos recalculados acá.
     const cliente = order.cliente || {};
     let coupon = null;
     if (order.cuponAplicado) {
@@ -1278,24 +1517,33 @@ async function handleOrder(body, env, origin, ctx, request) {
       // gastarle usos vía /coupon/burn (que solo exige cuponAplicado === code).
       if (!coupon) order.cuponAplicado = undefined;
     }
-    let discount = 0;
-    if (coupon) {
-      if (coupon.type === 'percent') discount = js_round2(recalcSubtotal * (Number(coupon.amount) || 0) / 100);
-      else if (coupon.type === 'fixed') discount = Math.min(Number(coupon.amount) || 0, recalcSubtotal);
-    }
-    const shipCost = recalcSubtotal >= (recalcShipping.freeThreshold || 90) ? 0 : (recalcShipping.cost || 10);
+    // Wave 2: el umbral de envío gratis se decide con el precio con tarjeta (una sola base),
+    // también para Zelle (que después paga el precio base).
+    const shipCost = recalcCardSubtotal >= (recalcShipping.freeThreshold || 90) ? 0 : (recalcShipping.cost || 10);
     // Wave 2: fuera de EE.UU. y Ecuador (Colombia, Perú, México, "Otro") el envío se cotiza por
     // WhatsApp (envios.html): envio 0 y el pedido queda marcado envioPorCotizar. Sin país (tienda
     // vieja) sigue la tarifa de siempre.
     quoteShipping = orderShipIsQuoted(cliente);
     const envio = quoteShipping || (coupon && coupon.type === 'freeship') ? 0 : shipCost;
-    const impuestoBound = recalcSubtotal * 0.12;
-    const impuesto = js_round2(Math.min(Math.max(num(order.impuesto), 0), impuestoBound));
+    const lineCents = [];
+    for (const p of order.productos) for (let k = 0; k < p.qty; k++) lineCents.push(Math.round(p.price * 100));
+    const taxable = lineCents.map(() => true);
+    if (envio > 0) { lineCents.push(Math.round(envio * 100)); taxable.push(SHIPPING_TAXABLE); }
+    const preTaxCents = lineCents.reduce((a, c) => a + c, 0);
+    // País normalizado como en el resto del Worker ('Ecuador'/'EE.UU.' también valen; tienda
+    // vieja sin `pais` pero con estado → EE.UU., la tienda solo pide estado allá).
+    const paisRaw = orderCountryParts(cliente).pais;
+    const pais = EC_COUNTRY_VALUES.includes(paisRaw) ? 'EC'
+      : (US_COUNTRY_VALUES.includes(paisRaw) || (!paisRaw && cliente.estado)) ? 'US' : paisRaw;
+    const rule = taxRuleFor(pais, cliente.estado, cliente.zip, collectStates);
+    const cpCents = coupon ? couponCentsFor(coupon.type, coupon.amount, preTaxCents) : 0;
+    const plan = orderTaxPlan(lineCents, cpCents, 0, rule, taxable);
+    pubTax = { lineCents, taxable, rule, cpCents: plan.couponCents, preTaxCents };
 
     order.subtotal = recalcSubtotal;
     order.envio = envio;
-    order.impuesto = impuesto;
-    order.total = js_round2(Math.max(0, recalcSubtotal - discount + envio + impuesto));
+    order.impuesto = plan.taxCents / 100;
+    order.total = plan.totalCents / 100;
   }
 
   const newOrder = buildOrderCore(order, { strictPago: true, allowTarjeta: trusted });
@@ -1378,13 +1626,22 @@ async function handleOrder(body, env, origin, ctx, request) {
   const gcAmountReq = num(order.giftcard && order.giftcard.amount);
   let gcReserved = false;
   if (gcCodeReq && gcAmountReq > 0) {
-    const oweBeforeGiftCard = Math.max(0, newOrder.total);
+    // 30 nov: en un pedido público la tarjeta de regalo es un descuento ANTES de impuesto (como
+    // en Square con tarjeta): cubre como mucho lo que queda después del cupón, y el impuesto se
+    // recalcula sobre el resto.
+    const oweBeforeGiftCard = pubTax ? (pubTax.preTaxCents - pubTax.cpCents) / 100 : Math.max(0, newOrder.total);
     const cappedAmountCents = Math.round(Math.min(gcAmountReq, oweBeforeGiftCard) * 100);
     if (cappedAmountCents > 0) {
       const giftcardResult = await gcReserve(env, gcCodeReq, cappedAmountCents, orderRef);
       if (giftcardResult.applied > 0) {
         newOrder.giftcard = { code: gcCodeReq, applied: giftcardResult.applied };
-        newOrder.total = js_round2(Math.max(0, newOrder.total - giftcardResult.applied));
+        if (pubTax) {
+          const plan2 = orderTaxPlan(pubTax.lineCents, pubTax.cpCents, Math.round(giftcardResult.applied * 100), pubTax.rule, pubTax.taxable);
+          newOrder.impuesto = plan2.taxCents / 100;
+          newOrder.total = plan2.totalCents / 100;
+        } else {
+          newOrder.total = js_round2(Math.max(0, newOrder.total - giftcardResult.applied));
+        }
         gcReserved = true;
       }
     }
@@ -3064,6 +3321,7 @@ async function bisNotifyRestock(env, ids, { budget = BIS_SEND_BATCH } = {}) {
   const catalog = await fetchCatalogForOrderValidation();
   if (!catalog) { out.error = 'catálogo no disponible'; return out; }
   const byId = new Map(catalog.products.map((p) => [String(p.id), p]));
+  const surcharges = await loadSurchargesMap(env);
   const base = String(env.PUBLIC_WORKER_URL || ADMIN_WORKER_PUBLIC_URL).replace(/\/+$/, '');
   let accessToken = null, left = Math.max(0, budget), stop = '';
   for (const id of todo) {
@@ -3081,7 +3339,7 @@ async function bisNotifyRestock(env, ids, { budget = BIS_SEND_BATCH } = {}) {
       if (flags.get('mktunsub:' + s.e)) { out.bajas++; done++; continue; }
       try {
         if (!accessToken) accessToken = await gmailAccessToken(env);
-        const item = autoMailProduct(prod, s.l);
+        const item = autoMailProduct(prod, s.l, surcharges);
         await sendGmail(env, { to: s.e, accessToken, ...bisEmailContent(item, s.l, { unsubUrl: await mktUnsubUrl(s.e, env, base), postal }) });
         out.enviados++; done++; left--;
       } catch (e) {
@@ -7938,13 +8196,15 @@ function autoMailLegalHtml(lang, unsubUrl, postal, kind) {
 
 // Producto del catálogo → datos para el correo (todo armado en el servidor; nunca links ni
 // fotos que vengan del navegador). Foto con catalogImageUrl + filtro https de mktUrl.
-function autoMailProduct(p, lang) {
+// 30 nov: el precio es el que muestra la tienda (con tarjeta: cardPrice si el producto tiene
+// recargo; promo tal cual) — antes era siempre el base y no coincidía con la tienda.
+function autoMailProduct(p, lang, surcharges) {
   const en = lang === 'en';
   const name = String((en && p.name_en) ? p.name_en : (p.name || '')).replace(/\s+/g, ' ').trim().slice(0, 120);
   const url = en
     ? `${MKT_SITE}/en/ui_kits/store/producto/${encodeURIComponent(mktProductParam(p, 'en'))}/`
     : `${MKT_SITE}/ui_kits/store/producto/${encodeURIComponent(mktProductParam(p, 'es'))}/`;
-  const price = Number(resolveBasePrice(p));
+  const price = Number(storeCardPrice(p, surcharges || {}));
   return { id: String(p.id), name, url, image: mktUrl(catalogImageUrl(p)), price: Number.isFinite(price) && price > 0 ? price : null, available: p.available !== false };
 }
 
@@ -8120,13 +8380,14 @@ async function runAutoEmails(env, { dryRun = false, subreqMax = AUTO_MAIL_SUBREQ
 
   const usadosHoy = await mktSentToday(env);
   let cupo = MKT_DAILY_CAP - usadosHoy;
-  let catalog = null, accessToken = null, stop = '';
+  let catalog = null, accessToken = null, stop = '', mailSurcharges = {};
   const getCatalog = async () => {
     if (catalog) return catalog;
     if (!canSpend(2)) return null;
     budget.n += 2; // hasta 2 intentos
     const c = await fetchCatalogForOrderValidation();
     catalog = c ? new Map(c.products.map((p) => [String(p.id), p])) : null;
+    if (catalog) mailSurcharges = await loadSurchargesMap(env).catch(() => ({}));
     return catalog;
   };
   const getToken = async () => {
@@ -8153,7 +8414,7 @@ async function runAutoEmails(env, { dryRun = false, subreqMax = AUTO_MAIL_SUBREQ
     for (const f of fresh) for (const p of f.productos) {
       const prod = cat.get(String(p.id));
       if (!prod || seen.has(String(prod.id))) continue;
-      seen.add(String(prod.id)); items.push(autoMailProduct(prod, lang));
+      seen.add(String(prod.id)); items.push(autoMailProduct(prod, lang, mailSurcharges));
     }
     const claimKey = 'reviewreq:' + fresh[0].id;
     budget.n += 1;
@@ -8218,7 +8479,7 @@ async function runAutoEmails(env, { dryRun = false, subreqMax = AUTO_MAIL_SUBREQ
     for (const it of cleanPendingItems(r.items)) {
       const prod = cat.get(it.id);
       if (!prod) continue;
-      const p = autoMailProduct(prod, lang);
+      const p = autoMailProduct(prod, lang, mailSurcharges);
       if (!p.available) continue; // agotada o pausada: no se recuerda
       items.push({ ...p, qty: it.qty });
     }

@@ -34,6 +34,16 @@
  *                          Las 3 rutas: Origin exacto, rate-limit por IP en la DO, y apagadas
  *                          salvo config.payments.inlineWallets === true en data/products.json.
  *
+ * Precio con tarjeta e impuesto (decisiones de Robin, 30 nov):
+ *   - cardPrice(): base × 1.04 redondeado al dólar entero (misma copia en la tienda y en
+ *     cacusa-admin).
+ *   - El impuesto (IVA 15% Ecuador / sales tax por estado-ZIP) ya NO es una línea de la orden:
+ *     va en `taxes` (ADDITIVE, por línea) y Square lo registra como impuesto cobrado. El total
+ *     lo calcula orderTaxPlan() igual que Square y se confirma con CalculateOrder; /pay/token
+ *     ahora crea la orden (CreateOrder) y ata el pago con order_id.
+ *   - config.tax.collectStates (opcional) limita el sales tax de EE.UU. a esos estados.
+ *   El token de Square necesita el permiso ORDERS_WRITE (ya lo usa el link de pago).
+ *
  * Por qué existe este cambio:
  *   Antes, Square redirigía siempre a la misma URL fija (?paid=1) sin importar si el pago
  *   se completó o no, y el propio navegador del cliente decidía crear el pedido y quemar el
@@ -165,6 +175,100 @@ function getTaxRate(state, zip) {
   return US_STATE_TAX[state] || null;
 }
 
+// ── Precio con tarjeta + impuesto: COPIA COMPARTIDA (decisiones de Robin, 30 nov) ──────────
+// Idéntica en ui_kits/store/app.js, en/ui_kits/store/app.js, square-payment-worker.js y
+// admin-worker.js (cardPrice también en el panel y card_price() en los generadores de CI).
+// Si se cambia una, se cambian todas: si no, el total que ve la clienta, el que cobra Square
+// y el que valida el Worker dejan de coincidir (y el Worker rechaza o recalcula el pedido).
+
+// cardPrice(): precio con tarjeta = base × 1.04 redondeado al DÓLAR ENTERO, mitad hacia arriba
+// (22.88 → 23, 20.80 → 21, 29.12 → 29, 130.00 → 130). Se calcula en centavos enteros porque en
+// coma flotante 18.75 × 1.04 (= 19.50 justo, el borde) y 21.5 × 1.04 (= 22.360000000000003)
+// son trampas. Zelle/transferencia paga el precio base; una promo activa nunca lleva recargo.
+function cardPrice(base) {
+  const cents = Math.round(Number(base) * 100);
+  if (!Number.isFinite(cents) || cents <= 0) return 0;
+  return Math.floor((cents * 104 + 5000) / 10000);
+}
+
+// Impuesto como lo calcula Square (Orders API, impuesto ADDITIVE en porcentaje): por línea,
+// sobre el monto de la línea DESPUÉS de sus descuentos, redondeo bancario (mitad al par) al
+// centavo, y el impuesto total es la suma de las líneas. Los descuentos (cupón, tarjeta de
+// regalo) van ANTES del impuesto, como los aplica Square. Para que el reparto de un descuento
+// entre líneas no dependa del de Square, cada línea lleva su propia parte (applied_discounts
+// por línea en la orden de Square): así este cálculo y el de Square son el mismo.
+// Tasas en millonésimas enteras (0.08875 → 88750): nada se multiplica en coma flotante.
+const EC_IVA_MICROS = 150000; // IVA Ecuador 15%
+function taxRateMicros(rate) {
+  const m = Math.round(Number(rate) * 1e6);
+  return Number.isFinite(m) && m > 0 ? m : 0;
+}
+function taxPercentString(micros) { return String(+(micros / 10000).toFixed(4)); }
+function roundHalfEvenDiv(n, d) {
+  const q = Math.floor(n / d), r = n - q * d;
+  if (r * 2 > d) return q + 1;
+  if (r * 2 < d) return q;
+  return q % 2 === 0 ? q : q + 1;
+}
+// Reparte `cents` entre las líneas en proporción a su monto: piso para cada una y los centavos
+// que sobran, de a uno, a las de mayor resto (a igual resto, la primera). Nunca más que la línea.
+function apportionCents(lineCents, cents) {
+  const total = lineCents.reduce((s, c) => s + c, 0);
+  const out = lineCents.map(() => 0);
+  if (!(cents > 0) || !(total > 0)) return out;
+  const amt = Math.min(cents, total);
+  const rest = lineCents.map((c, i) => { const n = c * amt; out[i] = Math.floor(n / total); return { i, r: n - out[i] * total }; });
+  let left = amt - out.reduce((s, c) => s + c, 0);
+  rest.sort((a, b) => (b.r - a.r) || (a.i - b.i));
+  for (let k = 0; left > 0 && k < rest.length; k++) {
+    if (out[rest[k].i] < lineCents[rest[k].i]) { out[rest[k].i]++; left--; }
+  }
+  return out;
+}
+// Regla de impuesto para un destino: Ecuador IVA 15% siempre; EE.UU. por ZIP/estado
+// (getTaxRate) y, si config.tax.collectStates es una lista, SOLO en esos estados (lo decide el
+// contador; sin la lista, todos los estados, como siempre). null = no se cobra impuesto.
+function taxRuleFor(country, state, zip, collectStates) {
+  const cc = String(country || '').toUpperCase();
+  if (cc === 'EC') return { micros: EC_IVA_MICROS, name: 'IVA Ecuador', label: 'IVA Ecuador (15%)' };
+  if (cc !== 'US') return null;
+  const st = String(state || '').toUpperCase();
+  if (!st) return null;
+  if (Array.isArray(collectStates) && !collectStates.some(s => String(s).toUpperCase() === st)) return null;
+  const micros = taxRateMicros(getTaxRate(st, String(zip || '')));
+  if (!micros) return null;
+  return { micros, name: 'Sales Tax ' + st, label: 'Sales Tax ' + st + ' (' + taxPercentString(micros) + '%)' };
+}
+// Cupón sobre el monto ANTES de impuesto (productos + envío): porcentaje redondeado al centavo
+// (mitad hacia arriba) o monto fijo, con tope. 'freeship' no descuenta acá: anula el envío.
+function couponCentsFor(type, amount, preTaxCents) {
+  if (!(preTaxCents > 0)) return 0;
+  if (type === 'percent') return Math.min(preTaxCents, Math.round(preTaxCents * (Number(amount) || 0) / 100));
+  if (type === 'fixed') return Math.min(preTaxCents, Math.max(0, Math.round((Number(amount) || 0) * 100)));
+  return 0;
+}
+// Plan del pedido. lineCents: una entrada por UNIDAD (la tienda expande las cantidades) y el
+// envío al final; couponCents/giftCents: descuentos ya calculados (la tarjeta de regalo cubre
+// como mucho lo que queda después del cupón); rule: taxRuleFor(...) o null; taxable: opcional,
+// un booleano por línea (sin él, todas pagan impuesto — productos Y envío, como siempre).
+function orderTaxPlan(lineCents, couponCents, giftCents, rule, taxable) {
+  const sum = a => a.reduce((s, c) => s + c, 0);
+  const cpShares = apportionCents(lineCents, couponCents);
+  const afterCp = lineCents.map((c, i) => c - cpShares[i]);
+  const gcShares = apportionCents(afterCp, giftCents);
+  const taxes = afterCp.map((c, i) => (rule && rule.micros && (!taxable || taxable[i])
+    ? roundHalfEvenDiv((c - gcShares[i]) * rule.micros, 1e6) : 0));
+  const grossCents = sum(lineCents), cp = sum(cpShares), gc = sum(gcShares), taxCents = sum(taxes);
+  return { cpShares, gcShares, taxes, grossCents, couponCents: cp, giftCents: gc, taxCents, totalCents: grossCents - cp - gc + taxCents };
+}
+// ── fin de la copia compartida ───────────────────────────────────────────────────────────
+
+// Envío con impuesto: hoy SÍ (productos + envío, el comportamiento de siempre). En la orden de
+// Square el envío es una línea más y el impuesto se aplica línea por línea (scope LINE_ITEM +
+// applied_taxes), así que pasarlo a false lo saca del impuesto en Square Y en este cálculo a la
+// vez. Misma constante en admin-worker.js y en la tienda (app.js).
+const SHIPPING_TAXABLE = true;
+
 const SQUARE_API      = 'https://connect.squareup.com/v2/online-checkout/payment-links';
 const SQUARE_ORDERS_API = 'https://connect.squareup.com/v2/orders';
 const SQUARE_VERSION  = '2025-05-21';
@@ -225,7 +329,11 @@ async function fetchCatalog() {
   // checkout). Vive en el mismo catálogo para que el mismo interruptor apague la tienda Y
   // las rutas /quote y /pay/token de este Worker.
   const payments  = (data.config && typeof data.config.payments === 'object' && data.config.payments) || {};
-  return { products, shipping, combos, payments };
+  // Decisión de Robin (30 nov): config.tax.collectStates (lista de estados de EE.UU.) limita el
+  // sales tax a esos estados cuando el contador lo decida. Sin la lista: todos, como siempre.
+  const collectStates = (data.config && data.config.tax && Array.isArray(data.config.tax.collectStates))
+    ? data.config.tax.collectStates : null;
+  return { products, shipping, combos, payments, collectStates };
 }
 
 // data/products.json solo trae el precio base — el recargo del 4% (que la tienda le resta
@@ -314,8 +422,9 @@ function validateItems(items, products, combos, shipping, surcharges = {}, idiom
     // Mismo cálculo que aplica la tienda en el navegador cuando el producto tiene recargo
     // (pago con tarjeta = precio con recargo; el descuento de Zelle no aplica en este flujo).
     // Auditoría (22 sep, S08): nunca recargar un precio que ya viene de una promo activa.
+    // Decisión de Robin (30 nov): precio con tarjeta redondeado al dólar entero (cardPrice).
     const price = (!isPromoActive(prod) && surcharges[String(prod.id)] === true)
-      ? Math.round(basePrice * 1.04 * 100) / 100
+      ? cardPrice(basePrice)
       : basePrice;
     // Auditoría externa (22 sep, S03): el nombre siempre sale del catálogo real, nunca
     // del que manda el cliente — antes se conservaba `item.name` tal cual.
@@ -471,8 +580,9 @@ async function couponPeekCents(env, code, totalCents, email, phone) {
   // 'freeship' no descuenta dinero del subtotal: su efecto es anular el envío, y eso
   // se resuelve antes, sobre serverShipping. Explícito para que nunca haga las dos cosas.
   if (c.type === 'freeship') return 0;
-  if (c.type === 'percent') return Math.round(totalCents * c.amount / 100);
-  return Math.min(Math.round(c.amount * 100), totalCents);
+  // 30 nov: el cupón se aplica ANTES del impuesto (como lo aplica Square) sobre productos +
+  // envío — couponCentsFor() de la copia compartida, igual que la tienda y admin-worker.js.
+  return couponCentsFor(c.type === 'percent' ? 'percent' : 'fixed', c.amount, totalCents);
 }
 
 // ── Firma de webhooks de Square (idéntico al de lovers-webhook-worker.js) ────
@@ -830,9 +940,11 @@ async function rateLimit(env, name, key, max, windowSec) {
 // ── Precio del carrito (fuente única) ────────────────────────────────────────
 // Wave 3: antes todo esto vivía dentro de handleCreatePaymentLink(). Se extrajo SIN cambiar
 // el cálculo para que el link de pago, /quote (Apple Pay / Google Pay / Afterpay) y
-// /pay/token cobren exactamente lo mismo: precio con recargo del 4% (si aplica, nunca
+// /pay/token cobren exactamente lo mismo: precio con tarjeta (cardPrice, si aplica, nunca
 // sobre una promo), envío gratis desde el umbral, cupón freeship, IVA 15% Ecuador o sales
 // tax por estado/ZIP sobre productos + envío. Devuelve { error, status } o el contexto.
+// 30 nov: el impuesto ya no se suma acá como línea — lo calcula planCart() (después de los
+// descuentos, como Square) y va en el campo `taxes` de la orden.
 async function priceCart(body, env) {
   const items = body && body.items;
   const customer = capCustomer(body && body.customer);
@@ -866,40 +978,33 @@ async function priceCart(body, env) {
   }
 
   // ── Server-side price validation ────────────────────────────────────────
-  let validatedItems, serverShipping, payments = {};
+  let validatedItems, serverShipping, payments = {}, collectStates = null;
   try {
     const [catalog, surcharges] = await Promise.all([
       fetchCatalog(),
       fetchSurcharges(env),
     ]);
     payments = catalog.payments || {};
+    collectStates = catalog.collectStates || null;
     ({ validatedItems, serverShipping } = validateItems(items, catalog.products, catalog.combos, catalog.shipping, surcharges, customer?.idioma));
   } catch (e) {
     console.error('Catalog/validation error:', e.message);
     return { error: 'No se pudo validar el carrito: ' + e.message, status: 400 };
   }
 
-  // ── Build Square line items (using server-validated prices) ──
-  const lineItems = validatedItems.map(item => {
+  // ── Líneas del pedido (precios ya validados contra el catálogo) ──────────
+  // Una línea por unidad (la tienda expande las cantidades) y el envío al final. El impuesto
+  // ya NO es una línea más (antes "Sales Tax FL (7%)" se registraba en Square como la venta de
+  // un artículo): ahora va en el campo `taxes` de la orden y Square lo registra como impuesto
+  // cobrado — ver buildSquareOrder() y planCart() más abajo.
+  const lines = validatedItems.map(item => {
     const name = item.personalization
       ? `${item.name} — "${item.personalization}"`
       : item.name;
-    return {
-      name: name.substring(0, 500),
-      quantity: '1',
-      note: item.material || undefined,
-      base_price_money: {
-        amount: Math.round(item.price * 100), // cents — canonical price from catalog
-        currency: 'USD'
-      }
-    };
+    return { name: name.substring(0, 500), note: item.material || undefined, cents: Math.round(item.price * 100) };
   });
-  // Auditoría (20 sep, F10): subtotal real de los productos, ANTES de sumar envío/
-  // impuesto — se necesita capturado acá porque más abajo lineItems ya mezcla las 3
-  // cosas y no hay forma de separarlas después.
-  const itemsCents = lineItems.reduce((s, i) => s + i.base_price_money.amount, 0);
-  let taxCents = 0;
-  let taxLabel = '';
+  // Auditoría (20 sep, F10): subtotal real de los productos, ANTES de sumar envío/impuesto.
+  const itemsCents = lines.reduce((s, l) => s + l.cents, 0);
 
   // ── Cupón de envío gratis (beneficio de Cacusa Lovers) ────────────────
   // Va ANTES de armar la línea de envío. El envío se recalcula siempre en el servidor
@@ -914,62 +1019,116 @@ async function priceCart(body, env) {
     }
   }
 
-  // ── Shipping line item (server-calculated) ────────────────────────────
+  // ── Línea de envío (calculada en el servidor) ─────────────────────────
   if (serverShipping > 0) {
-    lineItems.push({
-      name: 'Envío',
-      quantity: '1',
-      base_price_money: {
-        amount: Math.round(serverShipping * 100),
-        currency: 'USD'
-      }
-    });
+    lines.push({ name: 'Envío', cents: Math.round(serverShipping * 100), shipping: true });
   }
 
-  // ── Ecuador IVA 15% ────────────────────────────────────────────────────
-  if (isEcuador) {
-    const baseCents = lineItems.reduce((s, i) => s + i.base_price_money.amount, 0);
-    taxCents = Math.round(baseCents * 0.15);
-    taxLabel = 'IVA Ecuador (15%)';
-    lineItems.push({
-      name: taxLabel,
-      quantity: '1',
-      base_price_money: { amount: taxCents, currency: 'USD' }
-    });
-  }
+  // ── Impuesto: IVA 15% Ecuador o sales tax por estado/ZIP (config.tax.collectStates) ──
+  // Mismas tablas de siempre (US_STATE_TAX/ZIP_TAX). Fuera de EE.UU./Ecuador no se cobra.
+  const taxRule = taxRuleFor(isEcuador ? 'EC' : customer?.country, customer?.state, customer?.zip, collectStates);
 
-  // ── US State Sales Tax ─────────────────────────────────────────────────
-  if (!isEcuador && customer?.state) {
-    const st   = String(customer.state).toUpperCase();
-    const rate = getTaxRate(st, String(customer.zip || ''));
-    if (rate) {
-      const baseCents = lineItems.reduce((s, i) => s + i.base_price_money.amount, 0);
-      const pct = (rate * 100).toFixed(2).replace(/\.?0+$/, '');
-      taxCents = Math.round(baseCents * rate);
-      taxLabel = `Sales Tax ${st} (${pct}%)`;
-      lineItems.push({
-        name: taxLabel,
-        quantity: '1',
-        base_price_money: { amount: taxCents, currency: 'USD' }
-      });
-    }
-  }
-
-  const grossCents = lineItems.reduce((s, i) => s + i.base_price_money.amount, 0);
+  const preTaxCents = lines.reduce((s, l) => s + l.cents, 0);
   const gcCode = (body.giftCardCode || '').toString().trim().toUpperCase();
   const cpCode = (body.couponCode || '').toString().trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '');
   return {
-    customer, isEcuador, validatedItems, serverShipping, lineItems,
-    itemsCents, taxCents, taxLabel, grossCents, gcCode, cpCode, payments,
+    customer, isEcuador, validatedItems, serverShipping, lines, taxRule,
+    taxable: lines.map(l => !l.shipping || SHIPPING_TAXABLE),
+    itemsCents, preTaxCents, gcCode, cpCode, payments,
+    // Se completan en planCart() con los descuentos ya decididos:
+    taxCents: 0, taxLabel: taxRule ? taxRule.label : '',
   };
 }
 
 // ── Cupón de descuento (solo descuento en Square — el burn real ocurre al confirmar) ──
-async function couponDiscountCents(env, ctx, gcDiscountCents) {
+// 30 nov: se calcula sobre productos + envío ANTES de impuesto y ANTES de la tarjeta de regalo
+// (antes era sobre el total con impuesto menos la tarjeta). Para un cupón de porcentaje el total
+// final es el mismo: (1 − p)·(1 + t)·base.
+async function couponDiscountCents(env, ctx) {
   if (!ctx.cpCode) return 0;
-  const totalAfterGc = ctx.grossCents - gcDiscountCents;
-  if (!(totalAfterGc > 0)) return 0;
-  return await couponPeekCents(env, ctx.cpCode, totalAfterGc, ctx.customer?.email, ctx.customer?.phone);
+  return await couponPeekCents(env, ctx.cpCode, ctx.preTaxCents, ctx.customer?.email, ctx.customer?.phone);
+}
+
+// Lo que queda por cubrir (antes de impuesto) después del cupón: hasta ahí llega la tarjeta de
+// regalo. Si el saldo alcanza, cubre el pedido entero (sin base, no hay impuesto).
+function giftCoverableCents(ctx, cpDiscountCents) {
+  return Math.max(0, ctx.preTaxCents - cpDiscountCents);
+}
+
+// ── Orden de Square con impuesto de verdad (decisión de Robin, 30 nov) ────────
+// - taxes: UN impuesto ADDITIVE en porcentaje ("Sales Tax FL" / "IVA Ecuador"), scope LINE_ITEM
+//   y aplicado explícitamente a cada línea que paga impuesto (applied_taxes) — hoy todas,
+//   envío incluido (SHIPPING_TAXABLE). Square calcula, registra y reporta el impuesto.
+// - Descuentos (cupón / tarjeta de regalo): FIXED_AMOUNT con scope LINE_ITEM, uno por línea con
+//   la parte que le toca según apportionCents(). Si fueran scope ORDER, Square haría su propio
+//   reparto entre líneas (con su propio redondeo) antes de calcular el impuesto por línea, y el
+//   total podía diferir en un centavo del nuestro → el webhook rechaza un monto que no coincide.
+//   Así, cada línea tiene un monto ya decidido y Square solo redondea el impuesto de cada una
+//   (mitad al par), exactamente como orderTaxPlan().
+function buildSquareOrder(ctx, plan, env, referenceId, customerNote) {
+  const taxUid = 'tax-1';
+  const line_items = ctx.lines.map((l, i) => {
+    const li = { uid: 'li-' + i, name: l.name, quantity: '1', base_price_money: { amount: l.cents, currency: 'USD' } };
+    if (l.note) li.note = l.note;
+    const ad = [];
+    if (plan.cpShares[i] > 0) ad.push({ uid: 'li-' + i + '-cp', discount_uid: 'cp-' + i });
+    if (plan.gcShares[i] > 0) ad.push({ uid: 'li-' + i + '-gc', discount_uid: 'gc-' + i });
+    if (ad.length) li.applied_discounts = ad;
+    if (ctx.taxRule && ctx.taxable[i]) li.applied_taxes = [{ uid: 'li-' + i + '-tax', tax_uid: taxUid }];
+    return li;
+  });
+  const discounts = [];
+  plan.cpShares.forEach((c, i) => { if (c > 0) discounts.push({ uid: 'cp-' + i, name: `Cupón ${ctx.cpCode}`, type: 'FIXED_AMOUNT', amount_money: { amount: c, currency: 'USD' }, scope: 'LINE_ITEM' }); });
+  plan.gcShares.forEach((c, i) => { if (c > 0) discounts.push({ uid: 'gc-' + i, name: 'Tarjeta de regalo', type: 'FIXED_AMOUNT', amount_money: { amount: c, currency: 'USD' }, scope: 'LINE_ITEM' }); });
+  const order = { location_id: env.SQUARE_LOCATION_ID, reference_id: referenceId, line_items };
+  if (ctx.taxRule) {
+    order.taxes = [{ uid: taxUid, name: ctx.taxRule.name, type: 'ADDITIVE', percentage: taxPercentString(ctx.taxRule.micros), scope: 'LINE_ITEM' }];
+  }
+  if (discounts.length) order.discounts = discounts;
+  if (customerNote) order.customer_note = String(customerNote).substring(0, 500);
+  return order;
+}
+
+// CalculateOrder de Square (no crea nada): el total que Square cobraría por esta orden.
+// Red de seguridad sobre orderTaxPlan(): si alguna vez difieren, manda el de Square (es el que
+// se cobra) y queda en el log. Si Square no responde, se usa el cálculo propio. Nunca loguea
+// datos de la clienta (solo montos).
+const SQUARE_CALCULATE_API = 'https://connect.squareup.com/v2/orders/calculate';
+async function squareCalculate(env, order) {
+  try {
+    const r = await fetch(SQUARE_CALCULATE_API, {
+      method: 'POST',
+      headers: { 'Authorization': `Bearer ${env.SQUARE_ACCESS_TOKEN}`, 'Content-Type': 'application/json', 'Square-Version': SQUARE_VERSION },
+      body: JSON.stringify({ order }),
+    });
+    const d = await r.json().catch(() => ({}));
+    const o = d && d.order;
+    if (!r.ok || !o || !o.total_money || !Number.isInteger(o.total_money.amount)) {
+      console.error('CalculateOrder falló', r.status, (Array.isArray(d && d.errors) ? d.errors : []).map(e => e && e.code).join(','));
+      return null;
+    }
+    return { totalCents: o.total_money.amount, taxCents: (o.total_tax_money && o.total_tax_money.amount) || 0 };
+  } catch (e) {
+    console.error('CalculateOrder: error de red', e && e.message);
+    return null;
+  }
+}
+
+// Plan final del cobro: descuentos ya decididos → impuesto por línea → orden de Square → total.
+// Lo usan el link de pago, /quote y /pay/token, así los 3 cobran lo mismo, centavo a centavo.
+async function planCart(env, ctx, gcCents, cpCents, opts = {}) {
+  const plan = orderTaxPlan(ctx.lines.map(l => l.cents), cpCents, gcCents, ctx.taxRule, ctx.taxable);
+  const order = buildSquareOrder(ctx, plan, env, opts.referenceId, opts.customerNote);
+  let netCents = plan.totalCents, taxCents = plan.taxCents;
+  if (netCents > 0 && opts.verify !== false) {
+    const sq = await squareCalculate(env, order);
+    if (sq && (sq.totalCents !== netCents || sq.taxCents !== taxCents)) {
+      console.error('CalculateOrder difiere del cálculo local — se usa el de Square', { local: netCents, square: sq.totalCents, localTax: taxCents, squareTax: sq.taxCents });
+      netCents = sq.totalCents; taxCents = sq.taxCents;
+    }
+  }
+  ctx.taxCents = taxCents;
+  return { plan, order, netCents, taxCents };
 }
 
 // Número de pedido — mismo formato que generateOrderNum() en la tienda, para que se vea
@@ -1075,16 +1234,20 @@ async function sha256Hex(s) {
 async function handleCreatePaymentLink(body, env, allowed) {
   const ctx = await priceCart(body, env);
   if (ctx.error) return jsonError(ctx.error, ctx.status, allowed);
-  const { customer, validatedItems, lineItems, gcCode, cpCode } = ctx;
+  const { customer, validatedItems, gcCode, cpCode } = ctx;
+
+  // ── Cupón de descuento (solo descuento en Square — el burn real ocurre en el webhook) ──
+  // 30 nov: va primero (antes de impuesto y de la tarjeta de regalo), ver couponDiscountCents().
+  const cpDiscountCents = await couponDiscountCents(env, ctx);
 
   // ── Gift card ──────────────────────────────────────────────────────────────
   let gcDiscountCents = 0;
   let gcReservationRef = null;
   if (gcCode) {
-    const totalCents = ctx.grossCents;
+    const coverable = giftCoverableCents(ctx, cpDiscountCents);
     const balCents   = await gcPeekCents(env, gcCode);
     if (balCents > 0) {
-      if (balCents >= totalCents) {
+      if (balCents >= coverable) {
         // La tarjeta cubre todo — no hay cargo con tarjeta, no pasa por Square ni por el
         // webhook (la tienda arma el pedido directo contra /order en cacusa-admin, que
         // ya reserva/confirma el gift card de forma atómica — ver handleOrder()). No se
@@ -1101,13 +1264,10 @@ async function handleCreatePaymentLink(body, env, allowed) {
       // (alarm de la DO a las 2h) o al primer webhook de FAILED/CANCELED.
       gcReservationRef = crypto.randomUUID();
       const reserved = await gcReserve(env, gcCode, balCents, gcReservationRef);
-      gcDiscountCents = Math.round((Number(reserved.applied) || 0) * 100);
+      gcDiscountCents = Math.min(coverable, Math.round((Number(reserved.applied) || 0) * 100));
       if (gcDiscountCents <= 0) gcReservationRef = null;
     }
   }
-
-  // ── Cupón de descuento (solo descuento en Square — el burn real ocurre en el webhook) ──
-  const cpDiscountCents = await couponDiscountCents(env, ctx, gcDiscountCents);
 
   // ── Build customer note ────────────────────────────────────────────────
   const parts = [];
@@ -1121,19 +1281,11 @@ async function handleCreatePaymentLink(body, env, allowed) {
   if (cpDiscountCents > 0) parts.push(`Cupón: ${cpCode} (-$${(cpDiscountCents / 100).toFixed(2)})`);
   const customerNote = parts.join(' | ');
 
-  // ── Build discounts array ──────────────────────────────────────────────
-  const orderDiscounts = [];
-  if (gcDiscountCents > 0) orderDiscounts.push({
-    uid: 'giftcard', name: 'Tarjeta de regalo',
-    amount_money: { amount: gcDiscountCents, currency: 'USD' }, scope: 'ORDER'
-  });
-  if (cpDiscountCents > 0) orderDiscounts.push({
-    uid: 'coupon', name: `Cupón ${cpCode}`,
-    amount_money: { amount: cpDiscountCents, currency: 'USD' }, scope: 'ORDER'
-  });
-
-  // ── Guardar el pedido pendiente en KV — el webhook lo usa cuando Square confirme el pago ──
-  const netCents    = Math.max(0, ctx.grossCents - gcDiscountCents - cpDiscountCents);
+  // ── Total autoritativo: descuentos por línea + impuesto de Square (ver planCart) ──
+  // El reference_id se deriva del total, así que la orden se arma 2 veces: primero para el
+  // total (CalculateOrder), después con el reference_id ya calculado.
+  const priced = await planCart(env, ctx, gcDiscountCents, cpDiscountCents, { customerNote });
+  const netCents = Math.max(0, priced.netCents);
 
   // ── reference_id propio — así el webhook puede encontrar este pedido después ──
   // Derivado (no aleatorio) del contenido real del carrito + cliente + el total ya con
@@ -1178,13 +1330,7 @@ async function handleCreatePaymentLink(body, env, allowed) {
         cash_app_pay: false
       }
     },
-    order: {
-      location_id: env.SQUARE_LOCATION_ID,
-      reference_id: referenceId,
-      line_items: lineItems,
-      customer_note: customerNote.substring(0, 500),
-      ...(orderDiscounts.length > 0 ? { discounts: orderDiscounts } : {})
-    }
+    order: { ...priced.order, reference_id: referenceId },
   };
 
   if (customer?.name) {
@@ -1292,21 +1438,23 @@ function jsonOk(data, origin, status = 200) {
   });
 }
 
-// Cotización autoritativa: priceCart() + tarjeta de regalo (espiada, como el link de pago
-// antes de reservar) + cupón. Nunca reserva ni escribe nada.
+// Cotización autoritativa: priceCart() + cupón + tarjeta de regalo (espiada, como el link de
+// pago antes de reservar) + planCart() (impuesto como Square). Nunca reserva ni escribe nada.
 async function quoteCart(body, env) {
   const ctx = await priceCart(body, env);
   if (ctx.error) return ctx;
+  const cpDiscountCents = await couponDiscountCents(env, ctx);
   let gcExpectedCents = 0;
   if (ctx.gcCode) {
+    const coverable = giftCoverableCents(ctx, cpDiscountCents);
     const balCents = await gcPeekCents(env, ctx.gcCode);
-    if (balCents > 0 && balCents >= ctx.grossCents) return { ctx, giftCardCoversTotal: true };
-    // Igual que el link de pago: se reserva el saldo completo (menor que el total).
+    if (balCents > 0 && balCents >= coverable) return { ctx, giftCardCoversTotal: true };
+    // Igual que el link de pago: se reserva el saldo completo (menor que lo que queda).
     gcExpectedCents = Math.max(0, balCents);
   }
-  const cpDiscountCents = await couponDiscountCents(env, ctx, gcExpectedCents);
-  const netCents = Math.max(0, ctx.grossCents - gcExpectedCents - cpDiscountCents);
-  return { ctx, gcExpectedCents, cpDiscountCents, netCents, giftCardCoversTotal: false };
+  const priced = await planCart(env, ctx, gcExpectedCents, cpDiscountCents);
+  const netCents = Math.max(0, priced.netCents);
+  return { ctx, gcExpectedCents, cpDiscountCents, netCents, priced, giftCardCoversTotal: false };
 }
 
 // GET /pub/pay-config — valores PÚBLICOS para Square.payments(appId, locationId).
@@ -1338,6 +1486,9 @@ async function handleQuote(body, env, allowed) {
     lines,
     discountCents,
     discount: money(discountCents),
+    // 30 nov: impuesto ya calculado como Square (por línea, después de descuentos) — la tienda
+    // lo puede mostrar tal cual.
+    taxCents: q.ctx.taxCents,
     afterpay: { eligible: isAfterpayEligible(q.ctx, q.netCents), minCents: ap.minCents, maxCents: ap.maxCents },
   }, allowed);
 }
@@ -1433,11 +1584,48 @@ async function handlePayToken(body, env, allowed) {
   // encuentra este registro y crea el pedido igual (mismo camino, finalizePaidOrder()).
   await env.CACUSA_KV.put(kvKey, JSON.stringify(pending), { expirationTtl: PENDING_TTL_SECONDS });
 
+  // 30 nov: antes CreatePayment cobraba un monto suelto, sin orden — Square no registraba ni
+  // productos ni impuesto. Ahora primero se crea la orden (mismas líneas, descuentos por línea e
+  // impuesto en `taxes` que el link de pago) y el pago se ata a ella con order_id. El contenido
+  // de la orden es determinístico (sin número de pedido) para que un reintento con la misma
+  // clave reciba la MISMA orden de Square. Si Square calcula otro total, NUNCA se cobra.
+  const sqOrderBody = buildSquareOrder(ctx, q.priced.plan, env, referenceId, `Pago: ${label} (checkout)`);
+  let sqOrderResp, sqOrderData;
+  try {
+    sqOrderResp = await fetch(SQUARE_ORDERS_API, {
+      method: 'POST',
+      headers: { 'Authorization': `Bearer ${env.SQUARE_ACCESS_TOKEN}`, 'Content-Type': 'application/json', 'Square-Version': SQUARE_VERSION },
+      body: JSON.stringify({ idempotency_key: 'ord-' + referenceId, order: sqOrderBody }),
+    });
+    sqOrderData = await sqOrderResp.json().catch(() => ({}));
+  } catch (e) {
+    console.error('CreateOrder: error de red', referenceId, e && e.message);
+    return jsonOk({ ok: false, code: 'NETWORK', retryable: true,
+      error: customer?.idioma === 'en' ? 'We could not reach the payment system.' : 'No pudimos conectar con el sistema de pago.' }, allowed, 502);
+  }
+  const sqOrder = sqOrderData && sqOrderData.order;
+  const sqOrderTotal = sqOrder && sqOrder.total_money && sqOrder.total_money.amount;
+  if (!sqOrderResp.ok || !sqOrder || !sqOrder.id || sqOrderTotal !== q.netCents) {
+    const codes = (Array.isArray(sqOrderData && sqOrderData.errors) ? sqOrderData.errors : []).map(e => e && e.code).filter(Boolean);
+    console.error('CreateOrder: no se pudo crear o el total no coincide', sqOrderResp.status, referenceId, codes.join(','), { expected: q.netCents, square: sqOrderTotal });
+    if (sqOrderResp.status >= 500 || sqOrderResp.status === 429) {
+      return jsonOk({ ok: false, code: 'NETWORK', retryable: true,
+        error: customer?.idioma === 'en' ? 'The payment system is not responding.' : 'El sistema de pago no responde.' }, allowed, 502);
+    }
+    if (gcReservationRef) await gcRelease(env, ctx.gcCode, gcReservationRef).catch(e => console.error('gcRelease falló:', e.message));
+    pending.inline.state = 'declined';
+    await env.CACUSA_KV.put(kvKey, JSON.stringify(pending), { expirationTtl: PENDING_TTL_SECONDS }).catch(() => {});
+    return jsonOk({ ok: false, code: 'TOTAL_CHANGED', error: customer?.idioma === 'en'
+      ? 'The total changed. Please review it and try again.' : 'El total cambió. Revísalo e intenta de nuevo.' }, allowed, 409);
+  }
+  pending.squareOrderId = String(sqOrder.id).slice(0, 64);
+
   const email = String(customer?.email || '').trim();
   const payload = {
     idempotency_key: referenceId,
     source_id: sourceId,
     amount_money: { amount: q.netCents, currency: 'USD' },
+    order_id: sqOrder.id,
     location_id: env.SQUARE_LOCATION_ID,
     reference_id: referenceId,
     autocomplete: true,
