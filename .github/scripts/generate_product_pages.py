@@ -51,6 +51,7 @@ from generate_product_schema import (  # noqa: E402
     build_product_entry,
     build_shipping_details,
     category_page_url,
+    in_category,
     fetch_reviews_by_product,
     fetch_surcharges,
     json_for_script_tag,
@@ -460,7 +461,7 @@ def build_category_page(base_html, cat, lang, store_path, extra_levels, products
     intro = (CATEGORY_INTRO_EN if lang == "en" else CATEGORY_INTRO_ES).get(key) or desc
     store_label = "Store" if lang == "en" else "Tienda"
     crumbs = crumbs_html([(UI[lang]["home"], home_path(lang)), (store_label, store_path), (label, None)], lang)
-    cat_products = [p for p in products if p.get("category") == cat and p.get("available") is not False]
+    cat_products = [p for p in products if in_category(p, cat) and p.get("available") is not False]
     first_img = None
     if cat_products:
         imgs = cat_products[0].get("images")

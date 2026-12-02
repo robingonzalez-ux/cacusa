@@ -1438,7 +1438,7 @@ function fillCollectionCards(){
   const picks = window._cacusaCollectionPhotos || {};
   document.querySelectorAll('.col-bg[data-cat]').forEach(el => {
     const cat = el.getAttribute('data-cat');
-    const p = _homeById(all, picks[cat]) || _homePick(all.filter(x => x.category === cat), 1)[0];
+    const p = _homeById(all, picks[cat]) || _homePick(all.filter(x => x.category === cat || (Array.isArray(x.extraCategories) && x.extraCategories.includes(cat))), 1)[0];
     if (!p) return; // sin producto con foto → mantiene el degradado
     _homeUse([p]);
     const fx = _focal(p.focalX), fy = _focal(p.focalY);
