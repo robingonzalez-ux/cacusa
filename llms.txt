@@ -30,8 +30,8 @@ CACUSA by Taitus handcrafts unique jewelry in <!--LLMS:MATERIALS_BRAND_EN-->925 
 ## Precios / Pricing
 
 <!--LLMS:PRICE_RANGE-->
-Desde $20 hasta aproximadamente $125 USD según la pieza y el material.
-From $20 to approximately $125 USD depending on the piece and material.
+Desde $1.2 hasta aproximadamente $125 USD según la pieza y el material.
+From $1.2 to approximately $125 USD depending on the piece and material.
 <!--/LLMS:PRICE_RANGE-->
 
 ## Envíos / Shipping
@@ -181,8 +181,8 @@ Chains, Earrings, Rings, Men, Bracelets, Ear cuff, Couples, Sets, Hand chain.
 **¿Los materiales son hipoalergénicos?** Sí, trabajamos con <!--LLMS:MATERIALS_FAQ_ES-->plata 925, baño de oro 18k, gold filled 18k, baño de rodio y acero inoxidable<!--/LLMS:MATERIALS_FAQ_ES-->, todos hipoalergénicos.
 **Are the materials hypoallergenic?** Yes, we use <!--LLMS:MATERIALS_FAQ_EN-->925 silver, 18k gold plating, 18k gold filled, rhodium plating, and stainless steel<!--/LLMS:MATERIALS_FAQ_EN--> — all hypoallergenic.
 
-**¿Cuánto cuesta?** Los precios van de <!--LLMS:PRICE_FAQ_ES-->$20 a $125<!--/LLMS:PRICE_FAQ_ES--> USD aproximadamente.
-**How much does it cost?** Prices range from approximately <!--LLMS:PRICE_FAQ_EN-->$20 to $125<!--/LLMS:PRICE_FAQ_EN--> USD.
+**¿Cuánto cuesta?** Los precios van de <!--LLMS:PRICE_FAQ_ES-->$1.2 a $125<!--/LLMS:PRICE_FAQ_ES--> USD aproximadamente.
+**How much does it cost?** Prices range from approximately <!--LLMS:PRICE_FAQ_EN-->$1.2 to $125<!--/LLMS:PRICE_FAQ_EN--> USD.
 
 **¿Puedo devolver una pieza si cambio de opinión?** No — solo se aceptan devoluciones por defecto de fábrica, dentro de las 48 horas siguientes a la entrega.
 **Can I return a piece if I change my mind?** No — returns are accepted only for factory defects, within 48 hours of delivery.
