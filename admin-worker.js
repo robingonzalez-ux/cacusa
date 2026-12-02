@@ -1293,6 +1293,18 @@ function orderTaxPlan(lineCents, couponCents, giftCents, rule, taxable) {
   const grossCents = sum(lineCents), cp = sum(cpShares), gc = sum(gcShares), taxCents = sum(taxes);
   return { cpShares, gcShares, taxes, grossCents, couponCents: cp, giftCents: gc, taxCents, totalCents: grossCents - cp - gc + taxCents };
 }
+
+// Envío (decisión de Robin, 2 dic): casilla "No cobrar envío" por producto (`noShipping: true` en
+// data/products.json, se marca en el panel). El envío es $0 si TODAS las líneas del carrito son
+// productos con noShipping; basta UNA línea que cobre envío (o un combo) para que se cobre como
+// siempre: tarifa fija, gratis desde el umbral (se evalúa sobre el carrito entero, con el precio
+// con tarjeta). El flag solo puede bajar el envío a 0, nunca subirlo. allNoShip lo calcula cada
+// lado desde el CATÁLOGO (los Workers nunca lo leen del navegador). Mismo cálculo en
+// ui_kits/store/app.js, en/ui_kits/store/app.js, square-payment-worker.js y admin-worker.js.
+function shippingAmount(cost, freeThreshold, cardSubtotal, allNoShip) {
+  if (allNoShip) return 0;
+  return cardSubtotal >= freeThreshold ? 0 : cost;
+}
 // ── fin de la copia compartida ───────────────────────────────────────────────────────────
 
 // Envío con impuesto: hoy SÍ (productos + envío, el comportamiento de siempre). En la orden de
@@ -1389,6 +1401,7 @@ async function validatePublicOrderProducts(productos, env, idioma, opts = {}) {
 
   const surcharges = await loadSurchargesMap(env);
   const cardPrices = [];
+  const lineNoShip = []; // 2 dic: ¿el producto del CATÁLOGO trae noShipping? (nunca lo que manda el navegador)
   const productMap = new Map(catalog.products.map(p => [String(p.id), p]));
   const comboMap = new Map(catalog.combos.map(c => [String(c.id), c]));
 
@@ -1406,6 +1419,7 @@ async function validatePublicOrderProducts(productos, env, idioma, opts = {}) {
       // combo, pero cierra el hueco para cuando se agregue el primero.
       if (combo.available === false) throw new Error(`Combo no disponible: ${combo.name || item.id}`);
       cardPrices.push(combo.price);
+      lineNoShip.push(false); // un combo cobra envío
       return { ...item, qty: safeQty, name: combo.name, price: combo.price };
     }
     const prod = productMap.get(String(item.id));
@@ -1416,6 +1430,7 @@ async function validatePublicOrderProducts(productos, env, idioma, opts = {}) {
     // 30 nov: precio con tarjeta redondeado al dólar entero (cardPrice, copia compartida).
     const cardP = storeCardPrice(prod, surcharges);
     cardPrices.push(cardP);
+    lineNoShip.push(prod.noShipping === true);
     const price = opts.zelle ? basePrice : cardP;
     // Auditoría (22 sep, S03): el nombre siempre sale del catálogo real, nunca del que
     // manda el cliente — antes se conservaba `item.name` tal cual, sin comparar contra
@@ -1425,7 +1440,8 @@ async function validatePublicOrderProducts(productos, env, idioma, opts = {}) {
   });
   const subtotal = js_round2(validated.reduce((s, p) => s + p.price * p.qty, 0));
   const cardSubtotal = js_round2(validated.reduce((s, p, i) => s + cardPrices[i] * p.qty, 0));
-  return { productos: validated, subtotal, cardSubtotal, shipping: catalog.shipping, collectStates: catalog.collectStates || null };
+  const allNoShip = lineNoShip.length > 0 && lineNoShip.every(Boolean);
+  return { productos: validated, subtotal, cardSubtotal, shipping: catalog.shipping, allNoShip, collectStates: catalog.collectStates || null };
 }
 
 async function sha256Hex(str) {
@@ -1483,7 +1499,7 @@ async function handleOrder(body, env, origin, ctx, request) {
   // no respondía (dejaba pasar precio/cantidad del cliente tal cual); ahora
   // validatePublicOrderProducts() lanza si el catálogo no se pudo traer, y acá se
   // traduce en rechazar el pedido — nunca se acepta un precio no verificado.
-  let recalcSubtotal = null, recalcCardSubtotal = null, recalcShipping = null, quoteShipping = false, collectStates = null;
+  let recalcSubtotal = null, recalcCardSubtotal = null, recalcShipping = null, recalcAllNoShip = false, quoteShipping = false, collectStates = null;
   let pubTax = null; // pedido público: líneas + cupón + regla de impuesto, para recalcular con la tarjeta de regalo
   if (!trusted) {
     try {
@@ -1492,6 +1508,7 @@ async function handleOrder(body, env, origin, ctx, request) {
       recalcSubtotal = validated.subtotal;
       recalcCardSubtotal = validated.cardSubtotal;
       recalcShipping = validated.shipping;
+      recalcAllNoShip = validated.allNoShip;
       collectStates = validated.collectStates;
     } catch (e) {
       return err('No se pudo validar el carrito: ' + e.message, 400, origin);
@@ -1520,11 +1537,13 @@ async function handleOrder(body, env, origin, ctx, request) {
     }
     // Wave 2: el umbral de envío gratis se decide con el precio con tarjeta (una sola base),
     // también para Zelle (que después paga el precio base).
-    const shipCost = recalcCardSubtotal >= (recalcShipping.freeThreshold || 90) ? 0 : (recalcShipping.cost || 10);
+    // 2 dic: casilla "No cobrar envío" — si TODAS las líneas son noShipping, envío $0 (shippingAmount).
+    const shipCost = shippingAmount(recalcShipping.cost || 10, recalcShipping.freeThreshold || 90, recalcCardSubtotal, recalcAllNoShip);
     // Wave 2: fuera de EE.UU. y Ecuador (Colombia, Perú, México, "Otro") el envío se cotiza por
     // WhatsApp (envios.html): envio 0 y el pedido queda marcado envioPorCotizar. Sin país (tienda
     // vieja) sigue la tarifa de siempre.
-    quoteShipping = orderShipIsQuoted(cliente);
+    // 2 dic: un carrito todo-noShipping no se cotiza por zona (no hay envío que cotizar).
+    quoteShipping = !recalcAllNoShip && orderShipIsQuoted(cliente);
     const envio = quoteShipping || (coupon && coupon.type === 'freeship') ? 0 : shipCost;
     const lineCents = [];
     for (const p of order.productos) for (let k = 0; k < p.qty; k++) lineCents.push(Math.round(p.price * 100));

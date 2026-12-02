@@ -261,6 +261,18 @@ function orderTaxPlan(lineCents, couponCents, giftCents, rule, taxable) {
   const grossCents = sum(lineCents), cp = sum(cpShares), gc = sum(gcShares), taxCents = sum(taxes);
   return { cpShares, gcShares, taxes, grossCents, couponCents: cp, giftCents: gc, taxCents, totalCents: grossCents - cp - gc + taxCents };
 }
+
+// Envío (decisión de Robin, 2 dic): casilla "No cobrar envío" por producto (`noShipping: true` en
+// data/products.json, se marca en el panel). El envío es $0 si TODAS las líneas del carrito son
+// productos con noShipping; basta UNA línea que cobre envío (o un combo) para que se cobre como
+// siempre: tarifa fija, gratis desde el umbral (se evalúa sobre el carrito entero, con el precio
+// con tarjeta). El flag solo puede bajar el envío a 0, nunca subirlo. allNoShip lo calcula cada
+// lado desde el CATÁLOGO (los Workers nunca lo leen del navegador). Mismo cálculo en
+// ui_kits/store/app.js, en/ui_kits/store/app.js, square-payment-worker.js y admin-worker.js.
+function shippingAmount(cost, freeThreshold, cardSubtotal, allNoShip) {
+  if (allNoShip) return 0;
+  return cardSubtotal >= freeThreshold ? 0 : cost;
+}
 // ── fin de la copia compartida ───────────────────────────────────────────────────────────
 
 // Envío con impuesto: hoy SÍ (productos + envío, el comportamiento de siempre). En la orden de
@@ -391,8 +403,11 @@ function validateItems(items, products, combos, shipping, surcharges = {}, idiom
   const productMap = new Map(products.map(p => [String(p.id), p]));
   const comboMap   = new Map(combos.map(c => [String(c.id), c]));
 
+  // 2 dic: por línea, ¿el producto del CATÁLOGO trae noShipping? (nunca el campo del navegador).
+  const lineNoShip = [];
   const validatedItems = items.map((item, idx) => {
     if (item.isCombo) {
+      lineNoShip.push(false); // un combo cobra envío
       // Validate combo: look up by id, use catalog price
       const combo = comboMap.get(String(item.id));
       if (!combo) {
@@ -429,12 +444,15 @@ function validateItems(items, products, combos, shipping, surcharges = {}, idiom
     // Auditoría externa (22 sep, S03): el nombre siempre sale del catálogo real, nunca
     // del que manda el cliente — antes se conservaba `item.name` tal cual.
     const name = (idioma === 'en' && prod.name_en) ? prod.name_en : prod.name;
+    lineNoShip.push(prod.noShipping === true);
     return { ...item, name, price };
   });
 
   // Recalculate shipping from canonical subtotal — ignore client-sent value
   const subtotal      = validatedItems.reduce((s, i) => s + i.price, 0);
-  const serverShipping = subtotal >= shipping.freeThreshold ? 0 : shipping.cost;
+  // 2 dic: si TODAS las líneas son noShipping el envío es $0 (shippingAmount, copia compartida).
+  const allNoShip = lineNoShip.length > 0 && lineNoShip.every(Boolean);
+  const serverShipping = shippingAmount(shipping.cost, shipping.freeThreshold, subtotal, allNoShip);
 
   return { validatedItems, serverShipping };
 }
