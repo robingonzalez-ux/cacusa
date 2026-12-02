@@ -12,6 +12,10 @@ catálogo, no versionamiento del sitio.
 Para el historial detallado de cualquier cambio, ver el repo privado o el
 historial de git de este repositorio (`git log`).
 
+## 2026-12-02 — Un producto en más de una categoría
+
+- Campo opcional `extraCategories` (máx. 3) en cada producto de `data/products.json`: además de su categoría principal (`category`), el producto aparece en el filtro, el listado, la página física y los contadores de esas categorías. La ficha, el canonical, las migas, el JSON-LD y el catálogo `<noscript>` siguen solo con la principal (una sola URL por producto). Se asigna desde el panel ("También aparece en").
+
 ## 2026-11-30 — Decisiones de Robin: nombres, precios redondos, Zelle e impuestos
 
 - "Anillo doble GG" pasa a "Anillo doble eslabón marinero" (EN "Double mariner link ring") y el set "GG" a "Set cadena y aretes eslabón marinero"; las URLs viejas redirigen a las nuevas (`data/url_aliases.json`, fuera del sitemap).

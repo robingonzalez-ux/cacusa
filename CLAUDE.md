@@ -30,7 +30,12 @@ necesita tocarse si cambia algo de la arquitectura general descrita abajo.
   `.nojekyll`) — todo archivo en `main` es públicamente accesible por su URL.
   Dominio: `cacusabytaitus.com` (`CNAME`).
 - **Catálogo**: `data/products.json` — productos, config de textos/categorías/
-  envío/materiales, todo en un solo archivo. Se edita en producción directo
+  envío/materiales, todo en un solo archivo. Un producto puede
+  listarse en más de una categoría con `extraCategories` (opcional, máx. 3):
+  filtro/listados/contadores/páginas de categoría cuentan principal + extras, pero
+  URL canónica, migas, JSON-LD, SKU, `<noscript>` y TikTok usan solo `category`
+  (`product_categories()`/`in_category()` en `generate_product_schema.py`,
+  `_inCat()` en `app.js`). Se edita en producción directo
   desde el panel admin (`admin.cacusabytaitus.com`), que comitea a `main` vía la API de
   GitHub — no pasa por Pull Request. Es normal ver commits automáticos
   `[Admin] Productos - robin.gonzalez` / `tita.jaramillo`.

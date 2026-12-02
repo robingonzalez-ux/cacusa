@@ -103,6 +103,8 @@ def esc(s):
 
 
 def group_by_category(products, categories_order):
+    # Cada producto se lista UNA sola vez, bajo su categoría principal: `extraCategories` se ignora
+    # a propósito (el catálogo de respaldo sin JS no debe duplicar enlaces ni texto de producto).
     groups = {}
     for p in products:
         groups.setdefault(p.get("category") or "", []).append(p)

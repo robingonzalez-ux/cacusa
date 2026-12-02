@@ -440,6 +440,15 @@ const COLOR_GRADS = {
   sky:    'linear-gradient(135deg,#DCF0FC,#88C8F0,#EEE4FA)',
   plum:   'linear-gradient(135deg,#2D1B2E,#4A1942,#9B5DE5)'
 };
+function _cleanExtraCats(v, main) {
+  const out = [];
+  (Array.isArray(v) ? v : []).forEach(c => { if (typeof c === 'string' && c && c !== main && !out.includes(c)) out.push(c); });
+  return out.slice(0, 3);
+}
+// ¿El producto pertenece a la categoría `c`? (principal o adicional). Solo para filtrar/listar/contar:
+// URL canónica, migas y JSON-LD de la ficha siguen usando `p.cat`.
+function _inCat(p, c) { return !!p && !!c && (p.cat === c || (Array.isArray(p.extraCats) && p.extraCats.includes(c))); }
+function _prodCats(p) { return [p.cat].concat(Array.isArray(p.extraCats) ? p.extraCats : []).filter(Boolean); }
 function normalizeProd(p) {
   // Resolve badge class from tag string
   const tag = p.tag || null;
@@ -455,6 +464,9 @@ function normalizeProd(p) {
     basePrice: p.price,
     hasSurcharge: false,
     cat:    p.category || p.cat || '',
+    // Categorías adicionales (opcional): el producto también aparece en esas categorías,
+    // pero su página/canonical/migas siguen en la principal (`cat`).
+    extraCats: _cleanExtraCats(p.extraCategories, p.category || p.cat || ''),
     desc:   p.description || p.desc || '',
     grad:   p.grad || COLOR_GRADS[p.color] || 'linear-gradient(135deg,#F5C8A8,#EE6FA8,#C4A0EC)',
     badge:  badge,
@@ -1260,7 +1272,7 @@ function renderCategoryPicker() {
   if (!sec || !gridEl) return;
   sec.hidden = false;
   const tilesData = CATEGORIES.map(cat => {
-    const catProducts = PRODUCTS.filter(p => p.cat === cat && p.available !== false);
+    const catProducts = PRODUCTS.filter(p => _inCat(p, cat) && p.available !== false);
     const bestsellers = catProducts.filter(p => _isBestseller(p));
     const ordered = [...bestsellers, ...catProducts.filter(p => !bestsellers.includes(p))];
     const images = [];
@@ -1270,7 +1282,7 @@ function renderCategoryPicker() {
       if (images.length >= 3) break;
     }
     return { cat, label: t('cat.' + cat.toLowerCase(), cat), images };
-  }).filter(d => d.images.length || PRODUCTS.some(p => p.cat === d.cat));
+  }).filter(d => d.images.length || PRODUCTS.some(p => _inCat(p, d.cat)));
   const sig = tilesData.map(d => d.cat + ':' + d.images.join(',')).join('|');
   if (sig === _catSig && gridEl.children.length) return; // ya pintado igual: no reiniciar fotos
   _catSig = sig;
@@ -1407,7 +1419,7 @@ function _searchDoc(p) {
   const mat = String(p.material || '');
   const fields = [
     [10, [p.name, p.name_en].join(' ')],
-    [6, [p.cat, t('cat.' + (p.cat || '').toLowerCase(), ''), __EN_T['cat.' + (p.cat || '').toLowerCase()] || ''].join(' ')],
+    [6, _prodCats(p).map(c => [c, t('cat.' + c.toLowerCase(), ''), __EN_T['cat.' + c.toLowerCase()] || ''].join(' ')).join(' ')],
     [4, [mat, _SEARCH_MAT_EN[mat.toLowerCase()] || ''].join(' ')],
     [2, [p.desc, p.description_en].join(' ')],
   ];
@@ -1483,7 +1495,7 @@ function _renderProductsInner(grid) {
   if (_fb) _fb.classList.toggle('is-searching', !!searchTerm);
   let filtered = (activeFilter === 'all' || searchTerm)
     ? PRODUCTS
-    : PRODUCTS.filter(p => p.cat === activeFilter || (p.cat || '').startsWith(activeFilter));
+    : PRODUCTS.filter(p => _inCat(p, activeFilter) || (p.cat || '').startsWith(activeFilter));
   let _scores = null;
   if (searchTerm) {
     const _sr = _searchProducts(filtered, searchTerm);
@@ -1560,7 +1572,7 @@ function _emptyStateHtml() {
   let tips = '';
   if (searchTerm) {
     const counts = {};
-    PRODUCTS.forEach(p => { if (p.available !== false && p.cat) counts[p.cat] = (counts[p.cat] || 0) + 1; });
+    PRODUCTS.forEach(p => { if (p.available !== false) _prodCats(p).forEach(c => { counts[c] = (counts[c] || 0) + 1; }); });
     const top = CATEGORIES.filter(c => counts[c]).sort((a, b) => counts[b] - counts[a]).slice(0, 5);
     tips = '<p class="empty-tip">' + (en ? 'Try fewer words, or browse a category:' : 'Prueba con menos palabras o mira una categoría:') + '</p>' +
       '<div class="empty-cats">' + top.map(c => '<button type="button" class="filter-btn empty-cat" data-cat="' + esc(c) + '">' + esc(t('cat.' + c.toLowerCase(), c)) + '</button>').join('') +
@@ -3878,7 +3890,7 @@ function _similarProducts(p, n, exclude) {
   if (out.length < n) {
     const price = +p.price || 0;
     PRODUCTS.filter(ok)
-      .sort((a, b) => ((b.cat === p.cat) - (a.cat === p.cat)) || (Math.abs(+a.price - price) - Math.abs(+b.price - price)))
+      .sort((a, b) => ((_prodCats(b).some(c => _inCat(p, c)) ? 1 : 0) - (_prodCats(a).some(c => _inCat(p, c)) ? 1 : 0)) || (Math.abs(+a.price - price) - Math.abs(+b.price - price)))
       .forEach(take);
   }
   return out;
@@ -4048,7 +4060,7 @@ function renderStoreItemListLd(cat) {
   let el = document.getElementById('ld-storelist');
   if (!el) { el = document.createElement('script'); el.type = 'application/ld+json'; el.id = 'ld-storelist'; document.head.appendChild(el); }
   let top = PRODUCTS.filter(p => p.available !== false);
-  if (cat) top = top.filter(p => p.cat === cat);
+  if (cat) top = top.filter(p => _inCat(p, cat));
   top = top.slice(0, 30);
   if (!top.length) { el.textContent = ''; return; }
   el.textContent = JSON.stringify({
@@ -4071,7 +4083,7 @@ function _updateCategorySeo(cat) {
   const catSlug = _categorySlug(cat);
   const url = (__LANG === 'en' ? _STORE_BASE_EN : _STORE_BASE_ES) + 'categoria/' + catSlug + '/';
   const title = CATEGORY_TITLE_EN[key] || (label + ' — CACUSA by Taitus');
-  const catProducts = PRODUCTS.filter(p => p.cat === cat && p.available !== false);
+  const catProducts = PRODUCTS.filter(p => _inCat(p, cat) && p.available !== false);
   const firstImg = catProducts.length ? getProductImages(catProducts[0])[0] : null;
   document.title = title;
   _setMeta('meta-desc', desc);

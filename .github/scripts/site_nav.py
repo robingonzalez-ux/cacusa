@@ -35,7 +35,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from generate_product_schema import PRODUCTS_JSON, ROOT, slugify  # noqa: E402
+from generate_product_schema import PRODUCTS_JSON, ROOT, product_categories, slugify  # noqa: E402
 
 CSS_START, CSS_END = "<!--SITE_NAV_CSS_START-->", "<!--SITE_NAV_CSS_END-->"
 NAV_START, NAV_END = "<!--SITE_NAV_START-->", "<!--SITE_NAV_END-->"
@@ -93,8 +93,10 @@ def split_categories(data):
     cats = data.get("config", {}).get("categories") or []
     counts = {c: 0 for c in cats}
     for p in products:
-        if p.get("available") is not False and p.get("category") in counts:
-            counts[p["category"]] += 1
+        if p.get("available") is not False:
+            for c in product_categories(p):  # principal + extraCategories
+                if c in counts:
+                    counts[c] += 1
     main = [c for c in cats if counts[c] >= MAIN_CAT_MIN]
     more = [c for c in cats if counts[c] < MAIN_CAT_MIN]
     if len(more) == 1:

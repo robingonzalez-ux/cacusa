@@ -351,6 +351,25 @@ def category_page_url(cat, lang, store_path):
     return f"{BASE_URL}{store_path}categoria/{slugify(cat)}/"
 
 
+def product_categories(p):
+    """Categorías en las que se LISTA un producto: la principal (`category`) + las opcionales
+    `extraCategories` (máx. 3, sin repetir). Solo para listados/contadores de categoría
+    (páginas de categoría, menú, sitemap de categoría). La URL canónica, las migas, el JSON-LD,
+    el SKU y el catálogo <noscript> usan SOLO `category`: la ficha vive en una sola URL.
+    Espejo de _inCat()/_prodCats() en ui_kits/store/app.js (ES y EN)."""
+    main = p.get("category") or p.get("cat") or ""
+    out = [main] if main else []
+    extra = p.get("extraCategories")
+    for c in (extra if isinstance(extra, list) else []):
+        if isinstance(c, str) and c and c not in out and len(out) < 4:
+            out.append(c)
+    return out
+
+
+def in_category(p, cat):
+    return bool(cat) and cat in product_categories(p)
+
+
 def build_product_entry(p, lang, store_path, shipping_details, reviews_by_product, surcharges, shipping_cfg=None):
     name = " ".join(str((p.get("name_en") if (lang == "en" and p.get("name_en")) else p.get("name")) or "").split())
     desc = p.get("description_en") if (lang == "en" and p.get("description_en")) else p.get("description")

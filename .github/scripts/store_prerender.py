@@ -22,7 +22,7 @@ import struct
 from datetime import datetime, timezone
 from pathlib import Path
 
-from generate_product_schema import card_price, product_param
+from generate_product_schema import card_price, in_category, product_categories, product_param
 
 IMG_WIDTHS = (320, 640, 960)
 OWN_IMG_RE = re.compile(r'^(?:https://cacusabytaitus\.com)?/ui_kits/store/images/[^/?#"\'<>\s]+\.(?:webp|jpe?g|png)$', re.I)
@@ -239,7 +239,8 @@ def category_list(products, cat, surcharges, n=HOME_N):
     rows = []
     for i, p in enumerate(products):
         c = p.get("category") or p.get("cat") or ""
-        if not (c == cat or c.startswith(cat)):
+        # También entra con categoría extra (extraCategories): igual que _inCat() del JS.
+        if not (in_category(p, cat) or c.startswith(cat)):
             continue
         v = card_view(p, surcharges, now)
         rank = 2 if p.get("available") is False else (0 if (v["badge"] in ("badge-sale", "badge-promo") or v["is_promo"]) else 1)
@@ -357,7 +358,7 @@ def similar_products(p, products, n=8):
         price = float(p.get("price") or 0)
         cat = p.get("category")
         rest = sorted((x for x in products if ok(x) and str(x.get("id")) not in seen),
-                      key=lambda x: (0 if x.get("category") == cat else 1, abs(float(x.get("price") or 0) - price)))
+                      key=lambda x: (0 if set(product_categories(x)) & set(product_categories(p)) else 1, abs(float(x.get("price") or 0) - price)))
         out.extend(rest[: n - len(out)])
     return out
 

@@ -29,7 +29,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from generate_product_schema import (  # noqa: E402
-    BASE_URL, PRODUCTS_JSON, ROOT, apply_sold_out, category_page_url, fetch_sold_out, fetch_surcharges,
+    BASE_URL, PRODUCTS_JSON, ROOT, apply_sold_out, category_page_url, fetch_sold_out, in_category, fetch_surcharges,
     priced, product_page_url,
 )
 from store_collections import SLUGS as COLLECTION_SLUGS, collection_products  # noqa: E402
@@ -129,9 +129,10 @@ def main():
     cfg = data.get("config", {})
     lastmod = date.today().isoformat()
     card = lambda p: [p.get("id"), p.get("name"), p.get("name_en"), str(priced(p, surcharges)), p.get("available") is not False, p.get("imageUrl")]  # noqa: E731
-    hashes = {("p", str(p.get("id"))): digest([p, str(priced(p, surcharges)), p.get("available") is not False]) for p in products}
+    # extraCategories solo cambia en qué listados aparece (hash de la categoría, abajo), no la ficha.
+    hashes = {("p", str(p.get("id"))): digest([{k: v for k, v in p.items() if k != "extraCategories"}, str(priced(p, surcharges)), p.get("available") is not False]) for p in products}
     for cat in categories:
-        hashes[("c", cat)] = digest([card(p) for p in products if p.get("category") == cat])
+        hashes[("c", cat)] = digest([card(p) for p in products if in_category(p, cat)])
     for slug in COLLECTION_SLUGS:
         hashes[("col", slug)] = digest([card(p) for p in collection_products(slug, products, cfg, surcharges)])
     prev = previous_state(SITEMAP.read_text(encoding="utf-8"))
