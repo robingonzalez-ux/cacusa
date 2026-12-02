@@ -1029,3 +1029,6 @@ a.cat-tile{display:block;text-decoration:none;color:inherit;background:var(--pin
 .co-gift-card-msg{font-family:var(--fe);font-style:italic;font-size:17px;line-height:1.45;color:var(--ink);margin:8px 0 4px;overflow-wrap:anywhere;white-space:pre-line}
 .co-gift-card.is-empty .co-gift-card-msg{opacity:.55}
 .co-gift-card-heart{position:absolute;right:14px;bottom:10px;color:var(--pink);font-size:16px}
+
+/* Wave 3: con "Pago rápido" visible, la tarjeta Square/Tarjeta no repite Apple Pay / Google Pay. */
+.wallets-on .pm-badges .pm-badge:not(:last-child){display:none}

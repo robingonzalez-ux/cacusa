@@ -119,7 +119,17 @@
     return true;
   }
 
-  function show(on) { var b = $('coWallets'); if (b) b.hidden = !on; }
+  // Con el bloque "Pago rápido" visible, la tarjeta "Square / Tarjeta" y la nota de abajo ya no
+  // repiten Apple Pay / Google Pay (styles.css oculta esas 2 insignias con la clase wallets-on).
+  function show(on) {
+    var b = $('coWallets'); if (b) b.hidden = !on;
+    try { document.documentElement.classList.toggle('wallets-on', !!on); } catch (_) {}
+    var n = $('squareNote');
+    if (n) {
+      if (n.getAttribute('data-orig') === null) n.setAttribute('data-orig', n.innerHTML);
+      n.innerHTML = on ? '<span class="t-es">Pago seguro</span><span class="t-en">Secure payment</span>' : n.getAttribute('data-orig');
+    }
+  }
   function setMsg(t) { var m = $('coWalletMsg'); if (m) m.textContent = t || ''; }
   function setError(t) {
     if (H.errorEl) H.errorEl.textContent = t ? '! ' + t : '';
