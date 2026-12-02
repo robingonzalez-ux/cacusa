@@ -281,6 +281,24 @@ def price_valid_until(today=None):
     return f"{today.year + 1}-12-31"
 
 
+PRICE_VALID_FROM_FALLBACK = "2026-01-01"
+
+
+def price_valid_from(p):
+    """validFrom del Offer (Google lo pide como recomendado). Estable: el id del producto que crea el
+    panel es Date.now() en ms, así que su fecha es la de alta; los ids viejos/cortos (1, 2…) usan una
+    fecha fija. Nunca depende de "hoy" (no cambia el JSON-LD de 200 páginas cada día). Debe dar lo
+    mismo que _priceValidFrom() en app.js ES/EN."""
+    try:
+        pid = int(p.get("id"))
+    except (TypeError, ValueError):
+        return PRICE_VALID_FROM_FALLBACK
+    import time
+    if 1_500_000_000_000 <= pid <= int(time.time() * 1000):
+        return time.strftime("%Y-%m-%d", time.gmtime(pid / 1000))
+    return PRICE_VALID_FROM_FALLBACK
+
+
 def js_round2(x):
     """Replica Math.round(x*100)/100 de JS (redondeo half-up), no el round() de Python
     (banker's rounding) — tienen que dar exactamente el mismo centavo que ve la clienta."""
@@ -396,6 +414,7 @@ def build_product_entry(p, lang, store_path, shipping_details, reviews_by_produc
             "@type": "Offer",
             "priceCurrency": "USD",
             "price": str(price),
+            "validFrom": price_valid_from(p),
             "priceValidUntil": price_valid_until(),
             "itemCondition": "https://schema.org/NewCondition",
             "availability": ("https://schema.org/OutOfStock" if p.get("available") is False else "https://schema.org/InStock"),
