@@ -1,6 +1,6 @@
 {
   "version": "1.0",
-  "lastUpdated": "2026-11-27T17:29:50.283Z",
+  "lastUpdated": "2026-12-02T02:24:49.338Z",
   "updatedBy": "robin.gonzalez",
   "whatsapp": "+17867375336",
   "config": {
@@ -63,174 +63,6 @@
         "5–10 business days",
         "Special gift packaging"
       ]
-    },
-    "home": {
-      "storyLabel": "Nuestra historia",
-      "storyTitle": "Artesanos del corazón",
-      "storyQuote": "Cada pieza, una historia única",
-      "storyBody": "Somos CACUSA by Taitus, artesanos de joyería personalizada con presencia en Ecuador y Estados Unidos. Creamos piezas para mujeres valientes, independientes y con valores — y para los hombres que las acompañan.",
-      "stats": [
-        {
-          "num": "650",
-          "label": "Piezas creadas"
-        },
-        {
-          "num": "5",
-          "label": "Países"
-        },
-        {
-          "num": "100",
-          "label": "% Artesanal"
-        }
-      ],
-      "person": {
-        "label": "Personalización",
-        "title": "Tu pieza, tu historia",
-        "subtitle": "Cuéntanos qué la hace especial y la creamos para ti.",
-        "steps": [
-          {
-            "title": "Elige tu pieza",
-            "desc": "Collar, pulsera, anillo o aretes"
-          },
-          {
-            "title": "Personaliza",
-            "desc": "Nombre, fecha o mensaje especial"
-          },
-          {
-            "title": "Nosotros creamos",
-            "desc": "Hecho a mano, listo en 5–10 días"
-          }
-        ]
-      },
-      "testimonials": [
-        {
-          "t": "Mi collar llegó perfectamente, exactamente como lo soñé. CACUSA lo hizo realidad.",
-          "n": "Valentina M.",
-          "l": "Quito, Ecuador"
-        },
-        {
-          "t": "El anillo de mi esposa es una obra de arte. Quedó enamorada desde el primer momento.",
-          "n": "Carlos R.",
-          "l": "Miami, USA"
-        },
-        {
-          "t": "La calidad es increíble. Llevo mi pulsera todos los días y recibe muchos cumplidos.",
-          "n": "Sofía L.",
-          "l": "Guayaquil, Ecuador"
-        },
-        {
-          "t": "Pedí un collar para mi mamá. Lloró de emoción al verlo. Gracias CACUSA.",
-          "n": "Isabella T.",
-          "l": "Nueva York, USA"
-        },
-        {
-          "t": "Diseño único, atención increíble. Sin duda volvería a comprar. ¡Los mejores!",
-          "n": "Camila V.",
-          "l": "Cuenca, Ecuador"
-        },
-        {
-          "t": "Recibí mi anillo en tiempo récord. Hermoso, delicado y exactamente lo que pedí.",
-          "n": "Andrea P.",
-          "l": "Los Ángeles, USA"
-        }
-      ],
-      "footer": {
-        "tagline": "creamos para que luzcas más bella de lo que ya eres",
-        "copyright": "© 2026 CACUSA by Taitus · Ecuador & USA · Hecho con amor ♡"
-      },
-      "featuredProductIds": [
-        1781473627668,
-        1786329172109,
-        1786308585824
-      ],
-      "heroProductIds": [
-        1786303032752,
-        1786329172109,
-        1786330341098,
-        1788449850640,
-        1788540460219
-      ],
-      "collectionPhotoIds": {
-        "Hombres": 1781885393238,
-        "Pulseras": 1788449850640,
-        "Aretes": 1786303032752,
-        "Cadenas": 1781473627668
-      }
-    },
-    "home_en": {
-      "storyLabel": "Our Story",
-      "storyTitle": "Artisans of the Heart",
-      "storyQuote": "Each piece, a unique story",
-      "storyBody": "We are CACUSA by Taitus, custom jewelry artisans with a presence in Ecuador and the United States. We create pieces for brave, independent women with values — and the men who accompany them.",
-      "stats": [
-        {
-          "num": "650",
-          "label": "Pieces Made"
-        },
-        {
-          "num": "5",
-          "label": "Countries"
-        },
-        {
-          "num": "100",
-          "label": "% Handmade"
-        }
-      ],
-      "person": {
-        "label": "Customization",
-        "title": "Your piece, your story",
-        "subtitle": "Tell us what makes it special and we'll craft it for you.",
-        "steps": [
-          {
-            "title": "Choose your piece",
-            "desc": "Necklace, bracelet, ring or earrings"
-          },
-          {
-            "title": "Customize",
-            "desc": "Name, date, or special message"
-          },
-          {
-            "title": "We craft it.",
-            "desc": "Handmade, ready in 5–10 business days"
-          }
-        ]
-      },
-      "testimonials": [
-        {
-          "t": "My necklace arrived perfectly, exactly as I dreamed it. CACUSA made it happen.",
-          "n": "Valentina M.",
-          "l": "Quito, Ecuador"
-        },
-        {
-          "t": "My wife's ring is a work of art. She fell in love from the first moment.",
-          "n": "Carlos R.",
-          "l": "Miami, USA"
-        },
-        {
-          "t": "The quality is amazing. I wear my bracelet every day and it gets a lot of compliments.",
-          "n": "Sofía L.",
-          "l": "Guayaquil, Ecuador"
-        },
-        {
-          "t": "I ordered a necklace for my mom. She cried with emotion when she saw it. Thank you CACUSA.",
-          "n": "Isabella T.",
-          "l": "Nueva York, USA"
-        },
-        {
-          "t": "Unique design, incredible attention. I would definitely buy again. The best!",
-          "n": "Camila V.",
-          "l": "Cuenca, Ecuador"
-        },
-        {
-          "t": "I received my ring in record time. Beautiful, delicate and exactly what I asked for.",
-          "n": "Andrea P.",
-          "l": "Los Ángeles, USA"
-        }
-      ],
-      "footer": {
-        "tagline": "made to help you look even more beautiful than you already are",
-        "copyright": "© 2026 CACUSA by Taitus · Ecuador & USA · Made with love ♡"
-      }
     },
     "lovers": {
       "monthlyPrice": 19.99,
@@ -516,6 +348,175 @@
         "sec5Body": "Clean your jewelry occasionally with a soft, dry cloth to remove dust and the skin's natural oils. Avoid toothpaste, baking soda or other abrasive products: they can scratch the surface and damage the finish."
       }
     },
+    "home_en": {
+      "storyLabel": "Our Story",
+      "storyTitle": "Artisans of the Heart",
+      "storyQuote": "Each piece, a unique story",
+      "storyBody": "We are CACUSA by Taitus, custom jewelry artisans with a presence in Ecuador and the United States. We create pieces for brave, independent women with values — and the men who accompany them.",
+      "stats": [
+        {
+          "num": "650",
+          "label": "Pieces Made"
+        },
+        {
+          "num": "5",
+          "label": "Countries"
+        },
+        {
+          "num": "100",
+          "label": "% Handmade"
+        }
+      ],
+      "person": {
+        "label": "Customization",
+        "title": "Your piece, your story",
+        "subtitle": "Tell us what makes it special and we'll craft it for you.",
+        "steps": [
+          {
+            "title": "Choose your piece",
+            "desc": "Necklace, bracelet, ring or earrings"
+          },
+          {
+            "title": "Customize",
+            "desc": "Name, date, or special message"
+          },
+          {
+            "title": "We craft it.",
+            "desc": "Handmade, ready in 5–10 business days"
+          }
+        ]
+      },
+      "testimonials": [
+        {
+          "t": "My necklace arrived perfectly, exactly as I dreamed it. CACUSA made it happen.",
+          "n": "Valentina M.",
+          "l": "Quito, Ecuador"
+        },
+        {
+          "t": "My wife's ring is a work of art. She fell in love from the first moment.",
+          "n": "Carlos R.",
+          "l": "Miami, USA"
+        },
+        {
+          "t": "The quality is amazing. I wear my bracelet every day and it gets a lot of compliments.",
+          "n": "Sofía L.",
+          "l": "Guayaquil, Ecuador"
+        },
+        {
+          "t": "I ordered a necklace for my mom. She cried with emotion when she saw it. Thank you CACUSA.",
+          "n": "Isabella T.",
+          "l": "Nueva York, USA"
+        },
+        {
+          "t": "Unique design, incredible attention. I would definitely buy again. The best!",
+          "n": "Camila V.",
+          "l": "Cuenca, Ecuador"
+        },
+        {
+          "t": "I received my ring in record time. Beautiful, delicate and exactly what I asked for.",
+          "n": "Andrea P.",
+          "l": "Los Ángeles, USA"
+        }
+      ],
+      "footer": {
+        "tagline": "made to help you look even more beautiful than you already are",
+        "copyright": "© 2026 CACUSA by Taitus · Ecuador & USA · Made with love ♡"
+      }
+    },
+    "home": {
+      "storyLabel": "Nuestra historia",
+      "storyTitle": "Artesanos del corazón",
+      "storyQuote": "Cada pieza, una historia única",
+      "storyBody": "Somos CACUSA by Taitus, artesanos de joyería personalizada con presencia en Ecuador y Estados Unidos. Creamos piezas para mujeres valientes, independientes y con valores — y para los hombres que las acompañan.",
+      "stats": [
+        {
+          "num": "650",
+          "label": "Piezas creadas"
+        },
+        {
+          "num": "5",
+          "label": "Países"
+        },
+        {
+          "num": "100",
+          "label": "% Artesanal"
+        }
+      ],
+      "person": {
+        "label": "Personalización",
+        "title": "Tu pieza, tu historia",
+        "subtitle": "Cuéntanos qué la hace especial y la creamos para ti.",
+        "steps": [
+          {
+            "title": "Elige tu pieza",
+            "desc": "Collar, pulsera, anillo o aretes"
+          },
+          {
+            "title": "Personaliza",
+            "desc": "Nombre, fecha o mensaje especial"
+          },
+          {
+            "title": "Nosotros creamos",
+            "desc": "Hecho a mano, listo en 5–10 días"
+          }
+        ]
+      },
+      "testimonials": [
+        {
+          "t": "Mi collar llegó perfectamente, exactamente como lo soñé. CACUSA lo hizo realidad.",
+          "n": "Valentina M.",
+          "l": "Quito, Ecuador"
+        },
+        {
+          "t": "El anillo de mi esposa es una obra de arte. Quedó enamorada desde el primer momento.",
+          "n": "Carlos R.",
+          "l": "Miami, USA"
+        },
+        {
+          "t": "La calidad es increíble. Llevo mi pulsera todos los días y recibe muchos cumplidos.",
+          "n": "Sofía L.",
+          "l": "Guayaquil, Ecuador"
+        },
+        {
+          "t": "Pedí un collar para mi mamá. Lloró de emoción al verlo. Gracias CACUSA.",
+          "n": "Isabella T.",
+          "l": "Nueva York, USA"
+        },
+        {
+          "t": "Diseño único, atención increíble. Sin duda volvería a comprar. ¡Los mejores!",
+          "n": "Camila V.",
+          "l": "Cuenca, Ecuador"
+        },
+        {
+          "t": "Recibí mi anillo en tiempo récord. Hermoso, delicado y exactamente lo que pedí.",
+          "n": "Andrea P.",
+          "l": "Los Ángeles, USA"
+        }
+      ],
+      "footer": {
+        "tagline": "creamos para que luzcas más bella de lo que ya eres",
+        "copyright": "© 2026 CACUSA by Taitus · Ecuador & USA · Hecho con amor ♡"
+      },
+      "featuredProductIds": [
+        1781473627668,
+        1786329172109,
+        1786308585824
+      ],
+      "heroProductIds": [
+        1786303032752,
+        1786329172109,
+        1786330341098,
+        1788449850640,
+        1788540460219
+      ],
+      "collectionPhotoIds": {
+        "Hombres": 1781885393238,
+        "Pulseras": 1788449850640,
+        "Aretes": 1786303032752,
+        "Cadenas": 1781473627668
+      },
+      "giftProductIds": []
+    },
     "campaign": {
       "enabled": true,
       "endsAt": "2026-12-26",
@@ -527,6 +528,12 @@
       "deadlinePersonalUs": "2026-12-03",
       "deadlineStockEc": "2026-12-18",
       "deadlineStockUs": "2026-12-14"
+    },
+    "payments": {
+      "inlineWallets": true,
+      "afterpayMin": 150,
+      "afterpayMax": 2000,
+      "afterpay": true
     },
     "skuSeq": {
       "AN": 33,
