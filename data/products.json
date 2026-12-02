@@ -1,6 +1,6 @@
 {
   "version": "1.0",
-  "lastUpdated": "2026-12-02T02:24:49.338Z",
+  "lastUpdated": "2026-12-02T02:35:57.404Z",
   "updatedBy": "robin.gonzalez",
   "whatsapp": "+17867375336",
   "config": {
@@ -539,7 +539,7 @@
       "AN": 33,
       "PU": 16,
       "HO": 2,
-      "CA": 23,
+      "CA": 24,
       "EC": 1,
       "PA": 2,
       "JU": 2,
@@ -3796,6 +3796,29 @@
         1781880466753,
         1788921701764
       ]
+    },
+    {
+      "name": "TEST6",
+      "name_en": "TEST6",
+      "category": "Cadenas",
+      "price": 1.2,
+      "oldPrice": null,
+      "img": "collar",
+      "color": "rose",
+      "tag": null,
+      "description": "",
+      "description_en": "",
+      "personalized": false,
+      "available": true,
+      "imageUrl": "",
+      "focalX": 50,
+      "focalY": 50,
+      "zoom": 1,
+      "material": "Plata 925",
+      "images": [],
+      "id": 1796178952581,
+      "promo": null,
+      "sku": "CA024"
     }
   ],
   "combos": []
