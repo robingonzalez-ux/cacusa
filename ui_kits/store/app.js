@@ -425,6 +425,18 @@ function orderTaxPlan(lineCents, couponCents, giftCents, rule, taxable) {
   const grossCents = sum(lineCents), cp = sum(cpShares), gc = sum(gcShares), taxCents = sum(taxes);
   return { cpShares, gcShares, taxes, grossCents, couponCents: cp, giftCents: gc, taxCents, totalCents: grossCents - cp - gc + taxCents };
 }
+
+// Envío (decisión de Robin, 2 dic): casilla "No cobrar envío" por producto (`noShipping: true` en
+// data/products.json, se marca en el panel). El envío es $0 si TODAS las líneas del carrito son
+// productos con noShipping; basta UNA línea que cobre envío (o un combo) para que se cobre como
+// siempre: tarifa fija, gratis desde el umbral (se evalúa sobre el carrito entero, con el precio
+// con tarjeta). El flag solo puede bajar el envío a 0, nunca subirlo. allNoShip lo calcula cada
+// lado desde el CATÁLOGO (los Workers nunca lo leen del navegador). Mismo cálculo en
+// ui_kits/store/app.js, en/ui_kits/store/app.js, square-payment-worker.js y admin-worker.js.
+function shippingAmount(cost, freeThreshold, cardSubtotal, allNoShip) {
+  if (allNoShip) return 0;
+  return cardSubtotal >= freeThreshold ? 0 : cost;
+}
 // ── fin de la copia compartida ───────────────────────────────────────────────────────────
 
 // Envío con impuesto: SÍ (productos + envío, como siempre) — misma constante en los 2 Workers.
@@ -2421,11 +2433,16 @@ function updateCartUI() {
     // carrito usaba el subtotal sin recargo y el checkout el con recargo ("Te faltan $68.00" vs
     // "$67.12" para el mismo carrito). Es la misma base que usan los 2 Workers al recalcular.
     const base = _freeShipBase();
-    const free = _cpIsFreeShip() || base >= SHIPPING.freeThreshold;
+    // 2 dic: carrito todo "No cobrar envío": no hay envío que completar, así que ni "te faltan $X"
+    // ni sugerencias para llegar al umbral.
+    const noShip = _cartAllNoShip();
+    const free = noShip || _cpIsFreeShip() || base >= SHIPPING.freeThreshold;
     const remaining = _freeShipRemaining(base);
-    document.getElementById('cartShipping').textContent = free
-      ? (__LANG === 'en' ? '✓ You have free shipping' : '✓ Tienes envío gratis')
-      : _freeShipMissingText(remaining);
+    document.getElementById('cartShipping').textContent = noShip
+      ? (__LANG === 'en' ? '✓ No shipping charge' : '✓ Sin costo de envío')
+      : free
+        ? (__LANG === 'en' ? '✓ You have free shipping' : '✓ Tienes envío gratis')
+        : _freeShipMissingText(remaining);
     const fill = document.getElementById('cartShipFill');
     if (fill) fill.style.width = (free || SHIPPING.freeThreshold <= 0 ? 100 : Math.min(100, base / SHIPPING.freeThreshold * 100)) + '%';
     if (!free) itemsEl.insertAdjacentHTML('beforeend', _cartSuggestHtml(remaining));
@@ -2439,6 +2456,16 @@ function updateCartUI() {
 function _freeShipBase() {
   return Math.round(cart.reduce((s, i) => s + (+i.price || 0) * (i.qty || 1), 0) * 100) / 100;
 }
+// 2 dic: casilla "No cobrar envío" del panel (producto.noShipping === true). Se lee del catálogo
+// cargado (PRODUCTS), no del renglón guardado en el carrito (que puede ser de una visita vieja).
+// El envío solo se anula si TODAS las líneas son noShipping (un combo cobra envío); un carrito
+// vacío cuenta como "cobra". Es solo para mostrar: los Workers recalculan desde su catálogo.
+function _lineNoShip(i) {
+  if (!i || i.isCombo) return false;
+  const p = PRODUCTS.find(x => String(x.id) === String(i.id));
+  return !!p && p.noShipping === true;
+}
+function _cartAllNoShip() { return cart.length > 0 && cart.every(_lineNoShip); }
 function _freeShipRemaining(base) { return Math.max(0, Math.round((SHIPPING.freeThreshold - base) * 100) / 100); }
 function _freeShipMissingText(remaining) {
   return __LANG === 'en'
@@ -2554,11 +2581,32 @@ function _syncCountryFields() {
   document.getElementById('coDireccion').placeholder = ph.dir || (en ? 'Street, number, area…' : 'Calle, número, sector…');
   document.getElementById('coApto').placeholder      = ph.apto || (en ? 'Apt, building, reference…' : 'Depto, edificio, referencia…');
   const city = document.getElementById('coCiudad'); if (city) city.placeholder = ph.city || (en ? 'City' : 'Ciudad');
-  // Países cotizados por WhatsApp: aviso en el paso 1 y, en el paso 2, solo el envío por WhatsApp.
+  _syncIntlMode();
+}
+// Países cotizados por WhatsApp: aviso en el paso 1 y, en el paso 2, solo el envío por WhatsApp.
+// 2 dic: si todo el carrito es "No cobrar envío" no hay envío que cotizar: el pedido se sigue
+// coordinando por WhatsApp (la tarjeta no atiende esos países) pero el aviso no habla de cotizar.
+function _syncIntlMode() {
+  const pais = _coPaisValue();
+  const en = __LANG === 'en';
   const quote = _isQuoteCountry(pais);
+  const none = quote && _cartAllNoShip();
   const note = document.getElementById('coIntlNote'); if (note) note.hidden = !quote;
   const wa = document.querySelector('#coIntlNote .co-intl-wa');
-  if (wa) wa.href = _waLink(en ? 'Hi! I would like a shipping quote to ' + _coCountryName(pais) + ' for my order.' : '¡Hola! Quisiera cotizar el envío de mi pedido a ' + _coCountryName(pais) + '.');
+  if (wa) wa.href = _waLink(none
+    ? (en ? 'Hi! I would like to arrange my order to ' + _coCountryName(pais) + '.' : '¡Hola! Quisiera coordinar mi pedido a ' + _coCountryName(pais) + '.')
+    : (en ? 'Hi! I would like a shipping quote to ' + _coCountryName(pais) + ' for my order.' : '¡Hola! Quisiera cotizar el envío de mi pedido a ' + _coCountryName(pais) + '.'));
+  const NOSHIP_COPY = {
+    '#coIntlNote > .t-es': 'Para Colombia, Perú, México y otros países coordinamos tu pedido por WhatsApp. Estos productos no llevan costo de envío.',
+    '#coIntlNote > .t-en': 'For Colombia, Peru, Mexico and other countries we arrange your order on WhatsApp. These items carry no shipping charge.',
+    '#coIntlPay .co-intl-note .t-es': 'Envíanos el pedido por WhatsApp y te confirmamos el total final antes de pagar. Sin costo de envío.',
+    '#coIntlPay .co-intl-note .t-en': "Send us your order on WhatsApp and we'll confirm the final total before you pay. No shipping charge."
+  };
+  Object.keys(NOSHIP_COPY).forEach(sel => {
+    const el = document.querySelector(sel); if (!el) return;
+    if (el.dataset.origCopy === undefined) el.dataset.origCopy = el.textContent;
+    el.textContent = none ? NOSHIP_COPY[sel] : el.dataset.origCopy;
+  });
   const pay = document.getElementById('coIntlPay'); if (pay) pay.hidden = !quote;
   const step2 = document.getElementById('coStep2'); if (step2) step2.classList.toggle('co-intl-mode', quote);
 }
@@ -2576,10 +2624,13 @@ document.getElementById('coPais').addEventListener('change', function() {
   renderCheckoutSummary();
 });
 // Envío según país y subtotal con tarjeta: { cost, free, quote }. quote = se cotiza por WhatsApp.
+// 2 dic: `none` = todas las líneas son "No cobrar envío" → envío 0, sin cotizar por zona y sin
+// "te faltan $X" (shippingAmount, copia compartida). Con un carrito mixto, todo igual que antes.
 function _shippingFor(pais, base) {
-  if (_isQuoteCountry(pais)) return { cost: 0, free: false, quote: true };
-  const free = _cpIsFreeShip() || base >= SHIPPING.freeThreshold;
-  return { cost: free ? 0 : SHIPPING.cost, free, quote: false };
+  const none = _cartAllNoShip();
+  if (!none && _isQuoteCountry(pais)) return { cost: 0, free: false, quote: true, none: false };
+  const free = !none && (_cpIsFreeShip() || base >= SHIPPING.freeThreshold);
+  return { cost: free ? 0 : shippingAmount(SHIPPING.cost, SHIPPING.freeThreshold, base, none), free, quote: false, none };
 }
 
 // ─── AUTOCOMPLETE DIRECCIÓN (Photon / OpenStreetMap) ─────────────────────────
@@ -2826,9 +2877,11 @@ function renderCheckoutSummary() {
   const grandTotal = T.total;
 
   document.getElementById('coSubtotal').textContent = '$' + subtotal.toFixed(2);
-  document.getElementById('coEnvio').textContent    = _ship.quote ? (__LANG === 'en' ? 'Quoted on WhatsApp' : 'Se cotiza por WhatsApp') : (free ? t('store.coFree', 'Gratis') : '$' + shippingCost.toFixed(2));
+  document.getElementById('coEnvio').textContent    = _ship.none ? (__LANG === 'en' ? 'No shipping' : 'Sin envío') : _ship.quote ? (__LANG === 'en' ? 'Quoted on WhatsApp' : 'Se cotiza por WhatsApp') : (free ? t('store.coFree', 'Gratis') : '$' + shippingCost.toFixed(2));
   const shipHint = document.getElementById('coShipHint');
-  if (shipHint) shipHint.textContent = (free || _ship.quote) ? '' : _freeShipMissingText(_freeShipRemaining(_freeShipBase()));
+  if (shipHint) shipHint.textContent = _ship.none ? (__LANG === 'en' ? 'Your order has no shipping charge.' : 'Tu pedido no lleva costo de envío.')
+    : (free || _ship.quote) ? '' : _freeShipMissingText(_freeShipRemaining(_freeShipBase()));
+  _syncIntlMode();
   const taxLine = document.getElementById('coTaxLine');
   if (taxAmt > 0) {
     taxLine.style.display = '';
@@ -3380,7 +3433,7 @@ function buildWhatsAppUrl(opts = {}) {
   const WT       = _checkoutTotals(isZelle ? 'zelle' : 'whatsapp');
   const total    = WT.subtotal;
   const _waShipInfo = WT.ship;
-  const envio    = _waShipInfo.quote ? (_waEN ? 'to be quoted on WhatsApp' : 'por cotizar por WhatsApp') : (_waShipInfo.free ? (_waEN ? 'Free' : 'Gratis') : '$' + SHIPPING.cost.toFixed(2));
+  const envio    = _waShipInfo.none ? (_waEN ? 'No shipping' : 'Sin envío') : _waShipInfo.quote ? (_waEN ? 'to be quoted on WhatsApp' : 'por cotizar por WhatsApp') : (_waShipInfo.free ? (_waEN ? 'Free' : 'Gratis') : '$' + SHIPPING.cost.toFixed(2));
   const _waEstado = WT.estado;
   const _waZip    = WT.zip;
   const _waTax = WT.tax;
@@ -4226,7 +4279,7 @@ function _injectProductSchema(p) {
         priceValidUntil: (new Date().getFullYear() + 1) + '-12-31', itemCondition: 'https://schema.org/NewCondition',
         availability: p.available === false ? 'https://schema.org/OutOfStock' : 'https://schema.org/InStock',
         url, seller: { '@type': 'Organization', '@id': _SEO_ORG, name: 'CACUSA by Taitus' },
-        shippingDetails: _seoShippingDetails(+p.price >= SHIPPING.freeThreshold), hasMerchantReturnPolicy: _RETURN_POLICY_LD }
+        shippingDetails: _seoShippingDetails(+p.price >= SHIPPING.freeThreshold || p.noShipping === true), hasMerchantReturnPolicy: _RETURN_POLICY_LD }
     }
   ]};
   let el = document.getElementById('ld-product');
