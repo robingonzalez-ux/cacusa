@@ -1,6 +1,6 @@
 {
   "version": "1.0",
-  "lastUpdated": "2026-12-02T03:05:19.115Z",
+  "lastUpdated": "2026-12-02T13:02:16.000Z",
   "updatedBy": "robin.gonzalez",
   "whatsapp": "+17867375336",
   "config": {
@@ -721,7 +721,8 @@
       "images": [
         "https://cacusabytaitus.com/ui_kits/store/images/1795710853541_cacusa_anillo_modelo_png.webp"
       ],
-      "promo": null
+      "promo": null,
+      "talla": "Ajustable"
     },
     {
       "name": "Pulsera de mano con anillo",
@@ -1200,7 +1201,8 @@
         "https://cacusabytaitus.com/ui_kits/store/images/1795719899417_6b4dc256_0571_4c43_b0cb_f14a31827c76_png.webp",
         "https://cacusabytaitus.com/ui_kits/store/images/1795719900937_7c7e6cce_c16c_4cee_add0_8e11472674f1_png.webp"
       ],
-      "promo": null
+      "promo": null,
+      "talla": "Ajustable"
     },
     {
       "name": "Anillo ajustable de circones e inicial",
@@ -1233,7 +1235,8 @@
         1789832962055
       ],
       "images": [],
-      "promo": null
+      "promo": null,
+      "talla": "Ajustable"
     },
     {
       "name": "Anillo ajustable con microcircones en degradé",
@@ -1264,7 +1267,8 @@
         1789854982063,
         1786330341098,
         1789840143477
-      ]
+      ],
+      "talla": "Ajustable"
     },
     {
       "name": "Anillo dorado ajustable de circones fucsia",
@@ -1300,7 +1304,8 @@
         "https://cacusabytaitus.com/ui_kits/store/images/1795720858897_a27224c0_22f3_448b_9643_4c0445e4229e_png.webp",
         "https://cacusabytaitus.com/ui_kits/store/images/1795720860265_1bcac767_a1d0_402b_b810_a62bb20f325b_png.webp"
       ],
-      "promo": null
+      "promo": null,
+      "talla": "Ajustable"
     },
     {
       "name": "Ear cuff ancho plateado",
@@ -1393,7 +1398,8 @@
         1781878207350,
         1781880466753,
         1788921701764
-      ]
+      ],
+      "talla": "Ajustable"
     },
     {
       "name": "Entorchado ajustable",
@@ -1415,7 +1421,8 @@
       "id": 1781879577380,
       "sku": "AN008",
       "name_en": "Adjustable Twisted Ring",
-      "similar": []
+      "similar": [],
+      "talla": "Ajustable"
     },
     {
       "name": "Anillo talla 7 con piedra color esmeralda y dos microcircones en cada lado",
@@ -1468,7 +1475,8 @@
       "id": 1781880053907,
       "sku": "AN010",
       "name_en": "Adjustable Ring with 3 Zirconia",
-      "similar": []
+      "similar": [],
+      "talla": "Ajustable"
     },
     {
       "name": "Anillo ajustable con trébol negro",
@@ -1501,7 +1509,8 @@
         1788922634845,
         1785469598547,
         1781877944864
-      ]
+      ],
+      "talla": "Ajustable"
     },
     {
       "name": "Anillo dorado ajustable",
@@ -1532,7 +1541,8 @@
         1789832841230,
         1781473438388,
         1781880340918
-      ]
+      ],
+      "talla": "Ajustable"
     },
     {
       "name": "Anillo ajustable con circones blancos",
@@ -1554,7 +1564,8 @@
       "id": 1781881478183,
       "sku": "AN013",
       "name_en": "Adjustable Ring with White Zirconia",
-      "similar": []
+      "similar": [],
+      "talla": "Ajustable"
     },
     {
       "name": "Cadena con dije de Cruz grande con piedras color esmeralda",
@@ -1854,7 +1865,8 @@
       "material": "Baño de oro 18k",
       "id": 1781892443591,
       "sku": "AN014",
-      "name_en": "Aquamarine Ring"
+      "name_en": "Aquamarine Ring",
+      "talla": "Ajustable"
     },
     {
       "name": "Anillo",
@@ -2121,7 +2133,8 @@
         1781400451404,
         1795722047194,
         1795643916937
-      ]
+      ],
+      "talla": "Ajustable"
     },
     {
       "name": "Anillo Pulpo Glossy",
@@ -2156,7 +2169,8 @@
         1789830883898,
         1788540460219,
         1786308585824
-      ]
+      ],
+      "talla": "Ajustable"
     },
     {
       "name": "Aretes de perla tejidos a mano",
@@ -2527,7 +2541,8 @@
         1795644249158,
         1781877944864,
         1781878207350
-      ]
+      ],
+      "talla": "Ajustable"
     },
     {
       "name": "Anillo Golden Stars",
@@ -2564,7 +2579,8 @@
         1781473627668,
         1781880340918,
         1
-      ]
+      ],
+      "talla": "Ajustable"
     },
     {
       "name": "Anillo Lumière",
@@ -2599,7 +2615,8 @@
         1789835713834,
         1781893045956,
         1789832962055
-      ]
+      ],
+      "talla": "Ajustable"
     },
     {
       "name": "Cadena Golden Silk",
@@ -2865,7 +2882,8 @@
         1789833699836,
         1788922298558,
         1789835713834
-      ]
+      ],
+      "talla": "Ajustable"
     },
     {
       "name": "Anillo de flores",
@@ -2898,7 +2916,8 @@
         1781880466753,
         1789833395515,
         1781877838074
-      ]
+      ],
+      "talla": "Ajustable"
     },
     {
       "name": "Anillo de luna y estrella",
@@ -2931,7 +2950,8 @@
         1789835713834,
         1781877838074,
         1788922298558
-      ]
+      ],
+      "talla": "Ajustable"
     },
     {
       "name": "Anillo escultura",
@@ -2964,7 +2984,8 @@
         1781877838074,
         1789830883898,
         1788922634845
-      ]
+      ],
+      "talla": "Ajustable"
     },
     {
       "name": "Anillo corazón",
@@ -2997,7 +3018,8 @@
         1789833699836,
         1781893045956,
         1789833527086
-      ]
+      ],
+      "talla": "Ajustable"
     },
     {
       "name": "Anillo estrella de mar",
@@ -3030,7 +3052,8 @@
         1789833283695,
         1781877838074,
         1789833699836
-      ]
+      ],
+      "talla": "Ajustable"
     },
     {
       "name": "Anillo curvas",
@@ -3063,7 +3086,8 @@
         1789832633994,
         1789830883898,
         1781877838074
-      ]
+      ],
+      "talla": "Ajustable"
     },
     {
       "name": "Aretes de circón verde",
@@ -3360,7 +3384,8 @@
         1789832962055,
         1789832633994,
         1781878207350
-      ]
+      ],
+      "talla": "Ajustable"
     },
     {
       "name": "Anillo maximalista",
@@ -3393,7 +3418,8 @@
         1788922634845,
         1789833395515,
         1789832633994
-      ]
+      ],
+      "talla": "Ajustable"
     },
     {
       "name": "Pulseras rojas",
@@ -3630,7 +3656,8 @@
         1789833395515,
         1788922298558,
         1789833283695
-      ]
+      ],
+      "talla": "Ajustable"
     },
     {
       "name": "Argollas con circón",
