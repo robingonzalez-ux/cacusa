@@ -4205,6 +4205,13 @@ const _RETURN_POLICY_LD = {
   returnFees: 'https://schema.org/FreeReturn', refundType: 'https://schema.org/ExchangeRefund',
   merchantReturnLink: 'https://cacusabytaitus.com/devoluciones.html'
 };
+// validFrom del Offer: fecha de alta del producto (su id es Date.now() en ms); ids viejos/cortos usan una fecha fija.
+// Mismo resultado que price_valid_from() en generate_product_schema.py.
+function _priceValidFrom(p) {
+  const id = Number(p && p.id);
+  if (Number.isFinite(id) && id >= 1.5e12 && id <= Date.now()) return new Date(id).toISOString().slice(0, 10);
+  return '2026-01-01';
+}
 function _seoShippingDetails(free) {
   const s = SHIPPING_CFG || {};
   // Wave 3: una pieza que sola llega al umbral de envío gratis se publica con envío 0 (igual que CI)
@@ -4258,7 +4265,7 @@ function _injectProductSchema(p) {
       sku: String(p.id),
       brand: { '@type': 'Brand', name: 'CACUSA by Taitus' },
       offers: { '@type': 'Offer', priceCurrency: 'USD', price: String(p.price),
-        priceValidUntil: (new Date().getFullYear() + 1) + '-12-31', itemCondition: 'https://schema.org/NewCondition',
+        validFrom: _priceValidFrom(p), priceValidUntil: (new Date().getFullYear() + 1) + '-12-31', itemCondition: 'https://schema.org/NewCondition',
         availability: p.available === false ? 'https://schema.org/OutOfStock' : 'https://schema.org/InStock',
         url, seller: { '@type': 'Organization', '@id': _SEO_ORG, name: 'CACUSA by Taitus' },
         shippingDetails: _seoShippingDetails(+p.price >= SHIPPING.freeThreshold || p.noShipping === true), hasMerchantReturnPolicy: _RETURN_POLICY_LD }
