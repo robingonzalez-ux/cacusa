@@ -1,6 +1,6 @@
 {
   "version": "1.0",
-  "lastUpdated": "2026-12-02T02:35:57.404Z",
+  "lastUpdated": "2026-12-02T02:44:59.432Z",
   "updatedBy": "robin.gonzalez",
   "whatsapp": "+17867375336",
   "config": {
@@ -3801,7 +3801,7 @@
       "name": "TEST6",
       "name_en": "TEST6",
       "category": "Cadenas",
-      "price": 1.2,
+      "price": -9,
       "oldPrice": null,
       "img": "collar",
       "color": "rose",
