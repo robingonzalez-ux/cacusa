@@ -360,6 +360,10 @@ def build_product_entry(p, lang, store_path, shipping_details, reviews_by_produc
         free = shipping_cfg is not None and float(price) >= FREE_SHIPPING_THRESHOLD[0]
     except (TypeError, ValueError):
         free = False
+    # 2 dic: producto con la casilla "No cobrar envío" (noShipping: true) se publica con envío 0,
+    # igual que una pieza que sola supera el umbral (espejo de _seoShippingDetails en app.js).
+    if p.get("noShipping") is True and shipping_cfg is not None:
+        free = True
     if free:
         shipping_details = build_shipping_details(shipping_cfg, free=True)
     entry = {
