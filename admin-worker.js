@@ -6648,6 +6648,20 @@ async function handleUspsRateCheck(body, env, origin) {
     commercialAccount = { ...q, account: acct };
     if (q.price != null) break;
   }
+  // 3 dic: la representante de ventas de USPS ofreció que la API dé la tarifa de Click-N-Ship, pero no
+  // sabemos qué tipo de precio habilitan (CONTRACT, NSA o MRC). Se prueban con la misma cuenta y quedan
+  // listados en `intentos`: el que USPS devuelva con precio es el bueno; los que rechace dejan su mensaje
+  // de error (sirve para pedirle a la representante el dato exacto). Solo consulta, no compra nada.
+  for (const pt of ['CONTRACT', 'NSA', 'MRC']) {
+    const acct = accounts[0];
+    if (!acct) break;
+    try {
+      const q = await quote({ priceType: pt, accountType: 'EPS', accountNumber: acct });
+      intentos.push({ como: `${pt} con tu cuenta EPS ${acct}`, ...q });
+    } catch (e) {
+      intentos.push({ como: `${pt} con tu cuenta EPS ${acct}`, error: String((e && e.message) || e).slice(0, 200) });
+    }
+  }
   // `commercial` se mantiene para paneles viejos: el de la cuenta si USPS lo dio, si no el publicado.
   const commercial = commercialAccount && commercialAccount.price != null ? commercialAccount : commercialPublished;
   const retail = await quote({ priceType: 'RETAIL' });
