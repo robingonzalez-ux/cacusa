@@ -6620,7 +6620,18 @@ async function handleUspsRateCheck(body, env, origin) {
     let d = {}; try { d = JSON.parse(text); } catch (_) {}
     const rate = (Array.isArray(d.rates) && d.rates[0]) || {};
     const price = Number(d.totalBasePrice ?? rate.price);
-    return { price: Number.isFinite(price) ? price : null, zone: rate.zone || '', sku: rate.SKU || '', description: rate.description || '', priceType: rate.priceType || '' };
+    // 5 dic: además del primero, se guardan TODOS los renglones de `rates` y el texto crudo, por si USPS
+    // pone el precio rebajado en otro renglón/campo (antes solo se leía rates[0] y totalBasePrice).
+    const all = (Array.isArray(d.rates) ? d.rates : []).map(x => ({ price: x.price, priceType: x.priceType, rateIndicator: x.rateIndicator, SKU: x.SKU, zone: x.zone, description: x.description, fees: x.fees }));
+    return { price: Number.isFinite(price) ? price : null, zone: rate.zone || '', sku: rate.SKU || '', description: rate.description || '', priceType: rate.priceType || '', all, raw: text.slice(0, 1600) };
+  };
+  // Sondeo de descubrimiento (solo consulta): manda una petición y devuelve estado + texto, sin lanzar.
+  const probe = async (path, bodyObj) => {
+    try {
+      const r = await fetch(`${base}${path}`, { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify(bodyObj) });
+      const t = await r.text();
+      return `(${r.status}) ${t.slice(0, 1600)}`;
+    } catch (e) { return 'sin respuesta: ' + String((e && e.message) || e).slice(0, 200); }
   };
   // Comercial: primero el precio comercial PUBLICADO (sin datos de cuenta) y después SIEMPRE
   // con nuestra EPS, para ver si USPS le aplica a la cuenta un precio propio (ej. el Business
@@ -6652,7 +6663,7 @@ async function handleUspsRateCheck(body, env, origin) {
   // sabemos qué tipo de precio habilitan (CONTRACT, NSA o MRC). Se prueban con la misma cuenta y quedan
   // listados en `intentos`: el que USPS devuelva con precio es el bueno; los que rechace dejan su mensaje
   // de error (sirve para pedirle a la representante el dato exacto). Solo consulta, no compra nada.
-  for (const pt of ['CONTRACT', 'NSA', 'MRC']) {
+  for (const pt of ['CONTRACT', 'NSA']) {
     const acct = accounts[0];
     if (!acct) break;
     try {
@@ -6662,6 +6673,29 @@ async function handleUspsRateCheck(body, env, origin) {
       intentos.push({ como: `${pt} con tu cuenta EPS ${acct}`, error: String((e && e.message) || e).slice(0, 200) });
     }
   }
+  // 5 dic — DESCUBRIMIENTO (solo consulta, no compra nada). Robin pidió buscar si el precio de Click-N-Ship
+  // está en otra variable. Se agregan a `intentos` (texto completo en el botón "Copiar detalles"):
+  //  a) todos los renglones y el texto crudo de la respuesta comercial con la cuenta;
+  //  b) un valor inválido a propósito en rateIndicator y en processingCategory: USPS responde con la lista
+  //     de valores permitidos (así salió la de priceType);
+  //  c) el endpoint total-rates/search y el de opciones de envío (shipments/v3/options/search), que es el
+  //     que más se parece al que usa Click-N-Ship. Sus errores dicen qué campos piden.
+  const acct0 = accounts[0];
+  if (commercialAccount && commercialAccount.all) {
+    intentos.push({ como: `DETALLE: renglones de la respuesta comercial con cuenta (${commercialAccount.all.length})`, error: JSON.stringify(commercialAccount.all) });
+    intentos.push({ como: 'DETALLE: respuesta cruda comercial con cuenta', error: commercialAccount.raw || '' });
+  }
+  const bad = await quote({ priceType: 'COMMERCIAL', accountType: 'EPS', accountNumber: acct0, rateIndicator: 'ZZ' });
+  intentos.push({ como: 'DESCUBRIR valores de rateIndicator (error esperado)', error: bad.error || bad.raw || 'sin texto' });
+  const bad2 = await quote({ priceType: 'COMMERCIAL', accountType: 'EPS', accountNumber: acct0, processingCategory: 'ZZ' });
+  intentos.push({ como: 'DESCUBRIR valores de processingCategory (error esperado)', error: bad2.error || bad2.raw || 'sin texto' });
+  intentos.push({ como: 'total-rates/search con la cuenta', error: await probe('/prices/v3/total-rates/search', { ...ingredients, priceType: 'COMMERCIAL', accountType: 'EPS', accountNumber: acct0 }) });
+  intentos.push({ como: 'opciones de envío (shipments/v3/options/search) vacío, para ver campos requeridos', error: await probe('/shipments/v3/options/search', {}) });
+  intentos.push({ como: 'opciones de envío con la cuenta', error: await probe('/shipments/v3/options/search', {
+    pricingOptions: [{ priceType: 'COMMERCIAL', paymentAccount: { accountType: 'EPS', accountNumber: acct0 } }],
+    originZIPCode: fromZip, destinationZIPCode: destZip,
+    packageDescription: { weight: ingredients.weight, length: lengthIn, width: widthIn, height: heightIn, mailClass: 'ALL', packageValue: 100, mailingDate: ingredients.mailingDate },
+  }) });
   // `commercial` se mantiene para paneles viejos: el de la cuenta si USPS lo dio, si no el publicado.
   const commercial = commercialAccount && commercialAccount.price != null ? commercialAccount : commercialPublished;
   const retail = await quote({ priceType: 'RETAIL' });
