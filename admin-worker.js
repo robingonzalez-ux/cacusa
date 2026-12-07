@@ -497,6 +497,7 @@ export default {
       if (path.endsWith('/usps/prod-payment-check')) return await handleUspsProdPaymentCheck(env, allowOrigin);
       if (path.endsWith('/order/label'))    return await handleOrderLabelGet(body, env, allowOrigin);
       if (path.endsWith('/usps/schedule-pickup')) return await handleUspsSchedulePickup(body, env, allowOrigin, ctx, session);
+      if (path.endsWith('/usps/cancel-pickup')) return await handleUspsCancelPickup(body, env, allowOrigin, session, ctx);
       if (path.endsWith('/order/entrega-undo')) return await handleEntregaUndo(body, env, allowOrigin, session, ctx);
       if (path.endsWith('/order/usps-notify')) return await handleUspsNotifyRetry(body, env, allowOrigin, ctx);
       if (path.endsWith('/order/usps-status')) return await handleUspsStatus(body, env, allowOrigin);
@@ -7208,6 +7209,57 @@ async function handleEntregaUndo(body, env, origin, session, ctx) {
   await env.CACUSA_KV.put(orderKey(order.id), JSON.stringify(order));
   if (ctx) ctx.waitUntil(refreshOrdersCache(env).catch(() => {}));
   return ok({ ok: true, order: orderForPanel(order) }, origin);
+}
+
+// POST /usps/cancel-pickup { confirmationNumber } — 8 dic: cancela EN USPS una recolección pedida desde el
+// panel. Spec carrier-pickup v3.1.10 (subido por Robin): DELETE /carrier-pickup/{confirmationNumber}, If-Match
+// opcional (el ETag sale del GET del mismo recurso y dura 1 h); 200 = cancelada, y ya no se puede cambiar.
+// Solo acepta confirmaciones conocidas por el panel (registro uspspickup:<fecha> o marca `entrega` de un
+// pedido). Al cancelar: borra el registro y quita la marca de los pedidos con esa confirmación.
+async function handleUspsCancelPickup(body, env, origin, session, ctx) {
+  if (!env.CACUSA_KV) return err('KV no configurado en el Worker', 500, origin);
+  const cn = String(body.confirmationNumber || '').trim();
+  if (!/^[A-Za-z0-9-]{4,40}$/.test(cn)) return err('Número de confirmación inválido.', 400, origin);
+  const today = easternDate();
+  const keys = []; for (let i = -7; i <= 14; i++) keys.push(`uspspickup:${ymdAdd(today, i)}`);
+  const vals = await kvGetMany(env, keys);
+  const recKeys = [];
+  for (const [k, raw] of vals.entries()) {
+    if (!raw) continue;
+    try { const v = JSON.parse(raw); if (v && String(v.confirmationNumber) === cn) recKeys.push(k); } catch (_) {}
+  }
+  const orders = await listAllOrders(env);
+  const marked = orders.filter(o => o && o.entrega && o.entrega.tipo === 'recoleccion' && String(o.entrega.confirmacion) === cn);
+  if (!recKeys.length && !marked.length) return err('Esa confirmación no corresponde a una recolección pedida desde el panel.', 404, origin);
+  try {
+    await uspsWithTokens(env, false, async (oauthToken) => {
+      const url = `${uspsBaseUrl(env)}/pickup/v3/carrier-pickup/${encodeURIComponent(cn)}`;
+      let etag = null;
+      try {
+        const g = await fetch(url, { headers: { Authorization: `Bearer ${oauthToken}` } });
+        if (g.ok) etag = g.headers.get('ETag');
+      } catch (_) { /* el If-Match es opcional: se intenta cancelar igual */ }
+      const d = await fetch(url, { method: 'DELETE', headers: { Authorization: `Bearer ${oauthToken}`, ...(etag ? { 'If-Match': etag } : {}) } });
+      if (!d.ok) throw uspsError(`USPS no canceló la recolección (${d.status}): ${(await d.text()).slice(0, 300)}`, d.status);
+    }, 'cancelar recolección');
+  } catch (e) {
+    console.error('USPS cancel pickup falló:', e.message);
+    return err('No se pudo cancelar la recolección: ' + e.message, 502, origin);
+  }
+  for (const k of recKeys) { try { await env.CACUSA_KV.delete(k); } catch (_) {} }
+  let cleared = 0;
+  for (const m of marked) {
+    try {
+      const o = await orderGet(env, m.id);
+      if (!o || !o.entrega || String(o.entrega.confirmacion) !== cn) continue;
+      delete o.entrega;
+      o.updatedAt = new Date().toISOString(); o.updatedBy = session.user;
+      await env.CACUSA_KV.put(orderKey(o.id), JSON.stringify(o));
+      cleared++;
+    } catch (e) { console.error('no se pudo quitar la marca del pedido:', e.message); }
+  }
+  if (cleared && ctx) ctx.waitUntil(refreshOrdersCache(env).catch(() => {}));
+  return ok({ ok: true, cancelled: true, confirmationNumber: cn, cleared }, origin);
 }
 
 // Cuerpo: { preview?: true, dia?: 'hoy' (próxima fecha disponible, por defecto) | 'llevo' }.
