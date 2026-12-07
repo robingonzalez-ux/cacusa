@@ -31,7 +31,9 @@
  *   USPS_CONSUMER_KEY     (secret)  Guías de envío USPS — Developer Portal (developers.usps.com)
  *                                   → tu app → Credentials. Requiere cuenta Business Customer
  *                                   Gateway (gateway.usps.com), no la cuenta de consumidor normal
- *                                   de usps.com.
+ *                                   de usps.com. El mismo token sirve para "Verificar dirección"
+ *                                   (/usps/address-check, API Addresses 3.0, scope `addresses`;
+ *                                   solo lee, funciona con cualquier USPS_ENV).
  *   USPS_CONSUMER_SECRET  (secret)  ídem
  *   USPS_FROM_ADDRESS     (secret)  JSON con la dirección de remitente real, ej:
  *                                   {"firstName":"...","lastName":"...","streetAddress":"...",
@@ -498,6 +500,7 @@ export default {
       if (path.endsWith('/order/label'))    return await handleOrderLabelGet(body, env, allowOrigin);
       if (path.endsWith('/usps/schedule-pickup')) return await handleUspsSchedulePickup(body, env, allowOrigin, ctx, session);
       if (path.endsWith('/usps/cancel-pickup')) return await handleUspsCancelPickup(body, env, allowOrigin, session, ctx);
+      if (path.endsWith('/usps/address-check')) return await handleUspsAddressCheck(body, env, allowOrigin, session, ctx);
       if (path.endsWith('/order/entrega-undo')) return await handleEntregaUndo(body, env, allowOrigin, session, ctx);
       if (path.endsWith('/order/usps-notify')) return await handleUspsNotifyRetry(body, env, allowOrigin, ctx);
       if (path.endsWith('/order/usps-status')) return await handleUspsStatus(body, env, allowOrigin);
@@ -7260,6 +7263,182 @@ async function handleUspsCancelPickup(body, env, origin, session, ctx) {
   }
   if (cleared && ctx) ctx.waitUntil(refreshOrdersCache(env).catch(() => {}));
   return ok({ ok: true, cancelled: true, confirmationNumber: cn, cleared }, origin);
+}
+
+// ── Verificar dirección con USPS (Addresses 3.0, 7 dic) ─────────────────────────────────────────
+// POST /usps/address-check { orderId, force? } (sesión). Spec oficial addresses-v3r2_5.yaml (v3.3.1,
+// subido por Robin): GET /addresses/v3/address?streetAddress=…&secondaryAddress=…&city=…&state=…&ZIPCode=…
+// (streetAddress obligatorio + city/state o ZIPCode), scope OAuth `addresses`. 200 = AddressResponse
+// (address / additionalInfo / corrections / matches / warnings); 404 = no hay match (con mensaje).
+// Solo lee: nunca cambia la dirección del pedido (eso lo hace la persona con "Usar la dirección de
+// USPS", que va por /order/update). Guarda el resultado en order.addrCheck con un hash de la dirección
+// consultada: si la dirección no cambió, se devuelve lo guardado sin volver a llamar a USPS (salvo
+// force). No cambia updatedAt a propósito: es un dato de consulta, no una edición, y así no le da un
+// "cambió en otro teléfono" a quien esté editando el pedido en ese momento.
+// Nunca se registra la dirección en los logs (solo el status de USPS).
+const ADDR_HASH_FIELDS = ['direccion', 'apto', 'ciudad', 'estado', 'zip', 'pais'];
+function addrNorm(v) { return String(v == null ? '' : v).trim().replace(/\s+/g, ' ').toUpperCase(); }
+// cyrb53: hash corto y determinista; el panel tiene la misma función (addrHashOf) para saber si el
+// resultado guardado sigue siendo de la dirección actual sin consultar al servidor.
+function addrHashStr(str) {
+  let h1 = 0xdeadbeef, h2 = 0x41c6ce57;
+  for (let i = 0; i < str.length; i++) {
+    const ch = str.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 2654435761); h2 = Math.imul(h2 ^ ch, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(16);
+}
+function addrHashOf(cliente) {
+  const c = cliente || {};
+  return 'a1:' + addrHashStr(ADDR_HASH_FIELDS.map(k => addrNorm(c[k])).join('|'));
+}
+// USPS puede devolver el apto dentro de streetAddress ("123 MAIN ST APT 4"): se separa para que vaya a
+// su campo (designadores de la Pub. 28 que llevan número).
+const ADDR_APTO_RE = /^(.*\d.*?\S)\s+((?:APT|STE|UNIT|BLDG|FL|RM|DEPT|LOT|SPC|TRLR|HNGR|PH|OFC)\s+\S+|#\s*\S+)$/i;
+function uspsAddrSugerida(a) {
+  if (!a || typeof a !== 'object' || !String(a.streetAddress || '').trim()) return null;
+  let direccion = String(a.streetAddress).trim();
+  let apto = String(a.secondaryAddress || '').trim();
+  if (!apto) { const m = direccion.match(ADDR_APTO_RE); if (m) { direccion = m[1].trim(); apto = m[2].trim(); } }
+  return {
+    direccion: direccion.slice(0, 200), apto: apto.slice(0, 40),
+    ciudad: String(a.city || '').trim().slice(0, 100),
+    estado: /^[A-Z]{2}$/.test(String(a.state || '')) ? String(a.state) : '',
+    zip: /^\d{5}$/.test(String(a.ZIPCode || '')) ? String(a.ZIPCode) : '',
+    zip4: /^\d{4}$/.test(String(a.ZIPPlus4 || '')) ? String(a.ZIPPlus4) : '',
+  };
+}
+// Cómo queda el cliente al aplicar la sugerida (misma regla que el panel): un campo vacío de USPS no
+// borra el guardado, y si USPS no trae apto se conserva el que había.
+function addrApplied(cliente, sug) {
+  const c = cliente || {};
+  return { ...c, direccion: sug.direccion || c.direccion || '', apto: sug.apto || c.apto || '', ciudad: sug.ciudad || c.ciudad || '', estado: sug.estado || c.estado || '', zip: sug.zip || c.zip || '' };
+}
+function addrCmp(v) { return addrNorm(v).replace(/[.,]/g, '').replace(/\s+/g, ' ').trim(); }
+function addrCambios(cliente, ciudadEnvio, stateCode, zip5, sug) {
+  const c = cliente || {}, out = [];
+  if (sug.direccion && addrCmp(sug.direccion) !== addrCmp(c.direccion)) out.push('direccion');
+  if (sug.apto && addrCmp(sug.apto) !== addrCmp(c.apto)) out.push('apto');
+  if (sug.ciudad && addrCmp(sug.ciudad) !== addrCmp(ciudadEnvio)) out.push('ciudad');
+  if (sug.estado && sug.estado !== stateCode) out.push('estado');
+  if (sug.zip && sug.zip !== zip5) out.push('zip');
+  return out;
+}
+// Regla de estados (en este orden):
+//   varias        corrección 22 / returnCode 22, o 404 "More than one address…"
+//   no_entregable 404 (cualquier otro), DPVConfirmation N, returnCode 21/13/12/11/10
+//   falta_apto    DPVConfirmation D o S, corrección 32 / returnCode 32, DPVNostatReasonCode 6
+//   ok            DPVConfirmation Y (y nada de lo anterior)
+//   sin_confirmar 200 sin DPVConfirmation (USPS no dijo nada): se trata como problema, no como ok
+// Avisos (no bloquean): desocupada (DPVVacant/vacant Y), apartado (recordType P), cmra (DPVCMRA Y),
+// no_segura (DPVNoSecureLocation Y).
+function uspsAddrClassify(status, data) {
+  const d = data && typeof data === 'object' ? data : {};
+  if (status === 404) {
+    const msg = String((d.error && d.error.message) || '').slice(0, 200);
+    return { estado: /more than one|multiple/i.test(msg) ? 'varias' : 'no_entregable', avisos: [], nota: msg };
+  }
+  const ai = d.additionalInfo && typeof d.additionalInfo === 'object' ? d.additionalInfo : {};
+  const corr = (Array.isArray(d.corrections) ? d.corrections : []).map(c => String((c && c.code) || '').trim());
+  const dpv = String(ai.DPVConfirmation || '').trim().toUpperCase();
+  const rc = Number(ai.returnCode);
+  let estado;
+  if (corr.includes('22') || rc === 22) estado = 'varias';
+  else if (dpv === 'N' || [21, 13, 12, 11, 10].includes(rc)) estado = 'no_entregable';
+  else if (dpv === 'D' || dpv === 'S' || corr.includes('32') || rc === 32 || String(ai.DPVNostatReasonCode || '') === '6') estado = 'falta_apto';
+  else if (dpv === 'Y') estado = 'ok';
+  else estado = 'sin_confirmar';
+  const avisos = [];
+  if (ai.DPVVacant === 'Y' || ai.vacant === 'Y') avisos.push('desocupada');
+  if (ai.recordType === 'P') avisos.push('apartado');
+  if (ai.DPVCMRA === 'Y') avisos.push('cmra');
+  if (ai.DPVNoSecureLocation === 'Y') avisos.push('no_segura');
+  const nota = (Array.isArray(d.warnings) ? d.warnings : []).map(w => String(w)).join(' · ').slice(0, 300);
+  return { estado, avisos, nota };
+}
+// Resultado guardado aún vigente para la dirección actual del pedido (o null). Si la dirección actual
+// es justo la sugerida ya aplicada (hashSug), vale el mismo resultado y ya no quedan cambios.
+function addrCheckCurrent(order) {
+  const ac = order && order.addrCheck;
+  if (!ac || typeof ac !== 'object' || !ac.hash) return null;
+  const h = addrHashOf(order.cliente);
+  const view = { estado: ac.estado, sugerida: ac.sugerida || null, avisos: Array.isArray(ac.avisos) ? ac.avisos : [], nota: ac.nota || '', at: ac.at || null };
+  if (ac.hash === h) return { ...view, cambios: Array.isArray(ac.cambios) ? ac.cambios : [] };
+  if (ac.hashSug && ac.hashSug === h) return { ...view, cambios: [], aplicada: true };
+  return null;
+}
+function uspsAddrErrMsg(e) {
+  const s = e && e.status;
+  if (s === 401 || s === 403) return `USPS no autorizó la consulta de direcciones (error ${s}). Revisa que la app tenga la API de Direcciones (Addresses) en el Developer Portal.`;
+  if (s === 429) return 'USPS está limitando las consultas (429: demasiadas seguidas o se acabó la cuota del día). Prueba más tarde.';
+  if (s === 503) return 'El servicio de direcciones de USPS no está disponible ahora (503). Prueba en unos minutos.';
+  if (s === 400) return 'USPS rechazó la consulta (400). Revisa los datos con "Editar dirección".';
+  if (s) return `USPS no respondió bien (error ${s}). Prueba más tarde.`;
+  return 'No se pudo consultar a USPS: ' + String((e && e.message) || e || 'error').slice(0, 200);
+}
+async function handleUspsAddressCheck(body, env, origin, session, ctx) {
+  if (!env.CACUSA_KV) return err('KV no configurado en el Worker', 500, origin);
+  const id = body.orderId;
+  if (id == null) return err('Falta orderId', 400, origin);
+  const order = await orderGet(env, id);
+  if (!order) return err('Pedido no encontrado', 404, origin);
+  const cliente = order.cliente || {};
+  const { pais, ciudad } = orderCountryParts(cliente);
+  if (!US_COUNTRY_VALUES.includes(pais)) return err('La verificación de USPS es solo para pedidos a Estados Unidos.', 400, origin);
+  const street = String(cliente.direccion || '').trim();
+  const apto = String(cliente.apto || '').trim();
+  const stateCode = usStateCode(cliente.estado);
+  const zip5 = (String(cliente.zip || '').trim().match(/^(\d{5})(?:-?\d{4})?$/) || [])[1] || '';
+  if (!street) return err('Al pedido le falta la calle: complétala con "Editar dirección" antes de verificar.', 400, origin);
+  if (!zip5 && !(ciudad && stateCode)) return err('Al pedido le falta el ZIP (5 dígitos) o la ciudad y el estado: complétalos con "Editar dirección" antes de verificar.', 400, origin);
+  const prev = addrCheckCurrent(order);
+  if (prev && body.force !== true) return ok({ ok: true, cached: true, ...prev, addrCheck: order.addrCheck }, origin);
+  if (!env.USPS_CONSUMER_KEY || !env.USPS_CONSUMER_SECRET) return err('Faltan las credenciales de USPS en el Worker.', 500, origin);
+
+  const q = new URLSearchParams({ streetAddress: street.slice(0, 100) });
+  if (apto) q.set('secondaryAddress', apto.slice(0, 50));
+  if (ciudad) q.set('city', ciudad.slice(0, 50));
+  if (stateCode) q.set('state', stateCode);
+  if (zip5) q.set('ZIPCode', zip5);
+  let res;
+  try {
+    res = await uspsWithTokens(env, false, async (oauthToken) => {
+      const r = await fetch(`${uspsBaseUrl(env)}/addresses/v3/address?${q.toString()}`, {
+        headers: { Authorization: `Bearer ${oauthToken}`, Accept: 'application/json' },
+      });
+      const text = await r.text();
+      let data = {}; try { data = JSON.parse(text); } catch (_) {}
+      if (r.status === 200 || r.status === 404) return { status: r.status, data };
+      throw uspsError(`USPS direcciones (${r.status})`, r.status);
+    }, 'dirección');
+  } catch (e) {
+    console.error('USPS address-check falló:', (e && e.status) || 'sin status');
+    return jsonResp({ error: uspsAddrErrMsg(e), uspsError: true, status: (e && e.status) || null }, 502, origin);
+  }
+  const cls = uspsAddrClassify(res.status, res.data);
+  const sugerida = res.status === 200 ? uspsAddrSugerida(res.data && res.data.address) : null;
+  const cambios = sugerida ? addrCambios(cliente, ciudad, stateCode, zip5, sugerida) : [];
+  const hash = addrHashOf(cliente);
+  const ac = {
+    at: new Date().toISOString(), by: String((session && session.user) || '').slice(0, 40), hash,
+    estado: cls.estado, sugerida, avisos: cls.avisos, cambios, nota: cls.nota,
+    hashSug: sugerida && cambios.length ? addrHashOf(addrApplied(cliente, sugerida)) : null,
+  };
+  // Se relee el pedido justo antes de escribir: si la dirección cambió mientras se consultaba a USPS,
+  // el resultado ya no es de esa dirección y no se guarda (se devuelve igual a quien preguntó).
+  let saved = false;
+  try {
+    const cur = await orderGet(env, id);
+    if (cur && addrHashOf(cur.cliente) === hash) {
+      cur.addrCheck = ac;
+      await env.CACUSA_KV.put(orderKey(id), JSON.stringify(cur));
+      saved = true;
+      if (ctx) ctx.waitUntil(refreshOrdersCache(env).catch(() => {}));
+    }
+  } catch (e) { console.error('no se pudo guardar la verificación de dirección:', e.message); }
+  return ok({ ok: true, cached: false, saved, estado: ac.estado, sugerida, avisos: ac.avisos, cambios, nota: ac.nota, at: ac.at, addrCheck: ac }, origin);
 }
 
 // Cuerpo: { preview?: true, dia?: 'hoy' (próxima fecha disponible, por defecto) | 'llevo' }.
