@@ -247,7 +247,12 @@ Dos patrones conviven en el sitio:
 - **Personalización**: 5–10 días hábiles. El precio de personalizar NO está
   incluido de antemano — el cliente escribe por WhatsApp qué quiere y cómo,
   y ahí se le da el precio final.
-- **Envío gratis**: desde $90.
+- **Envío gratis**: desde $90 (solo EE.UU.; Ecuador, tarifa fija).
+- **Envío internacional (7 dic)**: fuera de EE.UU./Ecuador el checkout muestra el precio
+  ESTIMADO de USPS (International Prices v3, `/pub/intl-ship-quote` en `cacusa-admin`) y se paga
+  con tarjeta; `cacusa-square` lo recalcula con `/internal/intl-ship-quote` (nunca el del
+  navegador). Sin umbral de envío gratis, sin cupón freeship, sin impuesto. Si USPS falla, queda
+  "coordinar por WhatsApp". La guía sigue saliendo a mano por Click-N-Ship. Detalle: repo privado.
 - **Precio con tarjeta (30 nov)**: si el producto tiene el recargo activo, base × 1.04
   redondeado al dólar entero (mitad hacia arriba: 22.88→23). Una sola fórmula
   (`cardPrice()` en la "copia compartida" de `ui_kits/store/app.js` ES/EN y de los 2

@@ -2562,12 +2562,90 @@ const CO_COUNTRIES = ['US', 'EC', 'CO', 'PE', 'MX'];
 let _coPaisTouched = false;
 function _isQuoteCountry(pais) { const c = String(pais || '').toUpperCase(); return c !== 'US' && c !== 'EC'; }
 function _coPaisValue() { const el = document.getElementById('coPais'); return el ? el.value : ''; }
+
+// ─── ENVÍO INTERNACIONAL CON USPS (7 dic) ───────────────────
+// Fuera de EE.UU. y Ecuador el envío ya no queda "por cotizar": se muestra el precio ESTIMADO de
+// USPS (cacusa-admin /pub/intl-ship-quote, servicio más barato entre First-Class Package
+// International y Priority Mail International para el paquete estimado) y se puede pagar con
+// tarjeta. Lo que se cobra lo recalcula cacusa-square con la MISMA cotización (país, piezas, valor
+// con tarjeta): el navegador nunca fija el precio. Sin envío gratis desde el umbral (solo EE.UU.),
+// sin cupón de envío gratis y sin impuesto (exportación). Si USPS no responde, queda lo de siempre:
+// coordinar por WhatsApp. Zelle sigue sin ofrecerse para estos países.
+// Con "Otro", el país sale de la lista #coPaisOtro (código ISO de 2 letras, lo que pide USPS).
+const INTL_NOT_INTL = ['US', 'EC', 'PR', 'GU', 'VI', 'AS', 'MP', 'UM', 'FM', 'MH', 'PW'];
+const INTL_ISO = 'AD AE AF AG AI AL AM AO AR AT AU AW AZ BA BB BD BE BF BG BH BI BJ BM BN BO BR BS BT BW BY BZ CA CD CF CG CH CI CK CL CM CN CO CR CU CV CW CY CZ DE DJ DK DM DO DZ EE EG ER ES ET FI FJ FK FO FR GA GB GD GE GF GH GI GL GM GN GP GQ GR GT GW GY HK HN HR HT HU ID IE IL IN IQ IR IS IT JM JO JP KE KG KH KI KM KN KR KW KY KZ LA LB LC LI LK LR LS LT LU LV LY MA MC MD ME MG MK ML MM MN MO MQ MR MS MT MU MV MW MX MY MZ NA NC NE NG NI NL NO NP NR NZ OM PA PE PF PG PH PK PL PM PN PT PY QA RE RO RS RU RW SA SB SC SD SE SG SH SI SK SL SM SN SO SR SS ST SV SX SY SZ TC TD TG TH TJ TL TM TN TO TR TT TV TW TZ UA UG UY UZ VA VC VE VG VN VU WF WS YE YT ZA ZM ZW'.split(' ');
+function _coCountryCode() {
+  const p = _coPaisValue();
+  if (p !== 'OTHER') return p;
+  const o = document.getElementById('coPaisOtro');
+  return o && /^[A-Z]{2}$/.test(o.value) && !INTL_NOT_INTL.includes(o.value) ? o.value : '';
+}
+(function _fillOtherCountries() {
+  const sel = document.getElementById('coPaisOtro');
+  if (!sel || sel.options.length > 1) return;
+  let dn = null;
+  try { dn = new Intl.DisplayNames([__LANG === 'en' ? 'en' : 'es'], { type: 'region' }); } catch (_) {}
+  const main = ['CO', 'PE', 'MX'];
+  INTL_ISO.filter(c => !INTL_NOT_INTL.includes(c) && !main.includes(c))
+    .map(c => ({ c, n: (dn && dn.of(c)) || c }))
+    .sort((a, b) => a.n.localeCompare(b.n, __LANG === 'en' ? 'en' : 'es'))
+    .forEach(({ c, n }) => { const o = document.createElement('option'); o.value = c; o.textContent = n; sel.appendChild(o); });
+})();
+// Cotización: una por (país, piezas, valor con tarjeta) — los mismos 3 datos que usa cacusa-square.
+let _intlQ = { key: '', status: 'idle', data: null };
+function _intlPieces() { return cart.reduce((s, i) => s + (i.qty || 1), 0); }
+function _intlValueCents() { return cart.reduce((s, i) => s + Math.round((+i.price || 0) * 100) * (i.qty || 1), 0); }
+function _intlKey(cc) { return cc + '|' + _intlPieces() + '|' + _intlValueCents(); }
+function _intlState(cc) { return cc && _intlQ.key === _intlKey(cc) ? _intlQ : { status: cc ? 'idle' : 'nocountry', data: null }; }
+function _intlEnsureQuote(cc) {
+  if (!cc || !cart.length) return;
+  const key = _intlKey(cc);
+  if (_intlQ.key === key && _intlQ.status !== 'idle') return;
+  const my = { key, status: 'loading', data: null };
+  _intlQ = my;
+  fetchT(ADMIN_WORKER_URL + '/pub/intl-ship-quote', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ country: cc, pieces: _intlPieces(), valueCents: _intlValueCents() })
+  }, 9000)
+    .then(r => r.json())
+    .then(d => {
+      if (_intlQ !== my) return;
+      if (d && d.ok === true && Number.isInteger(d.cents) && d.cents > 0) { my.status = 'ok'; my.data = d; }
+      else my.status = 'fail';
+    })
+    .catch(() => { if (_intlQ === my) my.status = 'fail'; })
+    .finally(() => {
+      if (_intlQ !== my) return;
+      const ov = document.getElementById('checkout-overlay');
+      if (ov && ov.classList.contains('open')) renderCheckoutSummary();
+    });
+}
+// ¿El checkout internacional queda solo por WhatsApp? (USPS no respondió, o sin país elegido.)
+function _intlWaOnly() {
+  const pais = _coPaisValue();
+  if (!_isQuoteCountry(pais) || _cartAllNoShip()) return false;
+  const st = _intlState(_coCountryCode()).status;
+  return st === 'fail';
+}
+function _intlLoading() {
+  const pais = _coPaisValue();
+  if (!_isQuoteCountry(pais) || _cartAllNoShip()) return false;
+  const st = _intlState(_coCountryCode()).status;
+  return st === 'loading' || st === 'idle' || st === 'nocountry';
+}
+function _intlNoteText(service) {
+  return (service ? service + '. ' : '') + (__LANG === 'en'
+    ? "Estimated international shipping. The final cost may vary depending on the shipping date and the package's actual weight; if it changes, we'll contact you before shipping."
+    : 'Envío internacional estimado. El costo final puede variar según la fecha de envío y el peso real del paquete; si cambia, te contactamos antes de enviar.');
+}
 function _coPreselectCountry() {
   const sel = document.getElementById('coPais');
   if (!sel || _coPaisTouched) return;
   const vc = String(window.__visitorCountry || '').toUpperCase();
   if (!/^[A-Z]{2}$/.test(vc)) return; // sin dato: queda el país por defecto de la plantilla
   const want = CO_COUNTRIES.includes(vc) ? vc : 'OTHER';
+  const otro = document.getElementById('coPaisOtro');
+  if (want === 'OTHER' && otro && !otro.value && [...otro.options].some(o => o.value === vc)) otro.value = vc;
   if (sel.value === want) return;
   sel.value = want;
   _syncCountryFields();
@@ -2587,6 +2665,9 @@ function _syncCountryFields() {
   const isUS = pais === 'US';
   document.getElementById('coEstadoWrap').style.display = isUS ? 'block' : 'none';
   document.getElementById('coZipWrap').style.display    = isUS ? 'block' : 'none';
+  // 7 dic: "Otro" pide el país de la lista; internacional pide provincia/estado y código postal (opcionales).
+  const otroWrap = document.getElementById('coPaisOtroWrap'); if (otroWrap) otroWrap.hidden = pais !== 'OTHER';
+  const intlWrap = document.getElementById('coIntlAddrWrap'); if (intlWrap) intlWrap.hidden = !_isQuoteCountry(pais);
   const ph = _CO_PLACEHOLDERS[pais] || _CO_PLACEHOLDERS.OTHER;
   const en = __LANG === 'en';
   const tel = document.getElementById('coTel'); if (tel) tel.placeholder = ph.tel;
@@ -2603,14 +2684,16 @@ function _syncIntlMode() {
   const en = __LANG === 'en';
   const quote = _isQuoteCountry(pais);
   const none = quote && _cartAllNoShip();
+  // 7 dic: solo-WhatsApp si USPS no dio precio; con precio, pago con tarjeta (sin Zelle).
+  const waOnly = _intlWaOnly();
   const note = document.getElementById('coIntlNote'); if (note) note.hidden = !quote;
   const wa = document.querySelector('#coIntlNote .co-intl-wa');
   if (wa) wa.href = _waLink(none
     ? (en ? 'Hi! I would like to arrange my order to ' + _coCountryName(pais) + '.' : '¡Hola! Quisiera coordinar mi pedido a ' + _coCountryName(pais) + '.')
     : (en ? 'Hi! I would like a shipping quote to ' + _coCountryName(pais) + ' for my order.' : '¡Hola! Quisiera cotizar el envío de mi pedido a ' + _coCountryName(pais) + '.'));
   const NOSHIP_COPY = {
-    '#coIntlNote > .t-es': 'Para Colombia, Perú, México y otros países coordinamos tu pedido por WhatsApp. Estos productos no llevan costo de envío.',
-    '#coIntlNote > .t-en': 'For Colombia, Peru, Mexico and other countries we arrange your order on WhatsApp. These items carry no shipping charge.',
+    '#coIntlNote > .t-es': 'Envío internacional: estos productos no llevan costo de envío. Puedes pagar con tarjeta en el siguiente paso o coordinar por WhatsApp.',
+    '#coIntlNote > .t-en': 'International shipping: these items carry no shipping charge. You can pay by card in the next step or arrange it on WhatsApp.',
     '#coIntlPay .co-intl-note .t-es': 'Envíanos el pedido por WhatsApp y te confirmamos el total final antes de pagar. Sin costo de envío.',
     '#coIntlPay .co-intl-note .t-en': "Send us your order on WhatsApp and we'll confirm the final total before you pay. No shipping charge."
   };
@@ -2619,12 +2702,30 @@ function _syncIntlMode() {
     if (el.dataset.origCopy === undefined) el.dataset.origCopy = el.textContent;
     el.textContent = none ? NOSHIP_COPY[sel] : el.dataset.origCopy;
   });
-  const pay = document.getElementById('coIntlPay'); if (pay) pay.hidden = !quote;
-  const step2 = document.getElementById('coStep2'); if (step2) step2.classList.toggle('co-intl-mode', quote);
+  const pay = document.getElementById('coIntlPay'); if (pay) pay.hidden = !waOnly;
+  const step2 = document.getElementById('coStep2');
+  if (step2) {
+    step2.classList.toggle('co-intl-mode', waOnly);
+    step2.classList.toggle('co-intl-card', quote && !waOnly);
+    step2.classList.toggle('co-intl-loading', _intlLoading());
+  }
+  // Zelle no se ofrece fuera de EE.UU./Ecuador (como antes): si estaba elegido, vuelve a tarjeta.
+  if (quote && !waOnly) {
+    const z = document.querySelector('.pay-method-opt.selected[data-method="zelle"]');
+    const sq = document.querySelector('.pay-method-opt[data-method="square"]');
+    if (z && sq) selectPayMethod(sq);
+  }
+  const pb = document.getElementById('payBtn');
+  if (pb && !pb.classList.contains('loading')) pb.disabled = _intlLoading();
 }
 function _coCountryName(pais) {
   const sel = document.getElementById('coPais');
   const opt = sel && [...sel.options].find(o => o.value === pais);
+  if (pais === 'OTHER') {
+    const o2 = document.getElementById('coPaisOtro');
+    const oo = o2 && o2.value && o2.options[o2.selectedIndex];
+    if (oo) return oo.textContent;
+  }
   return opt && pais !== 'OTHER' ? opt.textContent : (__LANG === 'en' ? 'my country' : 'mi país');
 }
 _syncCountryFields();
@@ -2635,12 +2736,28 @@ document.getElementById('coPais').addEventListener('change', function() {
   document.getElementById('coZip').value    = '';
   renderCheckoutSummary();
 });
+(function () {
+  const o = document.getElementById('coPaisOtro');
+  if (o) o.addEventListener('change', () => {
+    _coPaisTouched = true;
+    o.style.borderColor = ''; o.removeAttribute('aria-invalid');
+    _syncCountryFields(); renderCheckoutSummary();
+  });
+})();
 // Envío según país y subtotal con tarjeta: { cost, free, quote }. quote = se cotiza por WhatsApp.
 // 2 dic: `none` = todas las líneas son "No cobrar envío" → envío 0, sin cotizar por zona y sin
 // "te faltan $X" (shippingAmount, copia compartida). Con un carrito mixto, todo igual que antes.
 function _shippingFor(pais, base) {
   const none = _cartAllNoShip();
-  if (!none && _isQuoteCountry(pais)) return { cost: 0, free: false, quote: true, none: false };
+  // 7 dic: internacional = precio estimado de USPS (sin umbral de envío gratis ni cupón freeship).
+  // Mientras se calcula: loading (no se puede pagar). Sin precio: por cotizar por WhatsApp.
+  if (!none && _isQuoteCountry(pais)) {
+    const st = _intlState(pais === 'OTHER' ? _coCountryCode() : pais);
+    if (st.status === 'ok') return { cost: st.data.amount, free: false, quote: false, none: false, intl: true, service: st.data.service || '' };
+    if (st.status === 'nocountry') return { cost: 0, free: false, quote: false, none: false, intl: true, loading: true, nocountry: true };
+    if (st.status === 'loading' || st.status === 'idle') return { cost: 0, free: false, quote: false, none: false, intl: true, loading: true };
+    return { cost: 0, free: false, quote: true, none: false, intl: true };
+  }
   const free = !none && (_cpIsFreeShip() || base >= SHIPPING.freeThreshold);
   return { cost: free ? 0 : shippingAmount(SHIPPING.cost, SHIPPING.freeThreshold, base, none), free, quote: false, none };
 }
@@ -2804,6 +2921,7 @@ function openCheckout() {
   if (helpWa) helpWa.href = _waLink(__LANG === 'en' ? 'Hi! I need help with my order' : '¡Hola! Necesito ayuda con mi pedido');
   _coPreselectCountry();
   _syncCountryFields();
+  if (_intlQ.status === 'fail') _intlQ = { key: '', status: 'idle', data: null }; // reintenta USPS al reabrir
   renderCheckoutSummary();
   _checkoutReleaseTrap = trapFocus(document.getElementById('checkout-overlay'), closeCheckout);
 }
@@ -2843,9 +2961,12 @@ document.addEventListener('keydown', e => {
 // - impuesto por línea con redondeo bancario (como Square).
 function _checkoutTotals(method) {
   const isZelle = method === 'zelle';
-  const pais   = (document.getElementById('coPais').value || '').toUpperCase();
-  const estado = (document.getElementById('coEstado').value || '').toUpperCase();
-  const zip    = (document.getElementById('coZip').value || '').trim();
+  const paisSel = (document.getElementById('coPais').value || '').toUpperCase();
+  const intl   = _isQuoteCountry(paisSel);
+  // 7 dic: país efectivo (con "Otro", el de la lista); internacional: provincia y código postal libres.
+  const pais   = paisSel === 'OTHER' ? (_coCountryCode() || 'OTHER') : paisSel;
+  const estado = intl ? (document.getElementById('coProvincia').value || '').trim() : (document.getElementById('coEstado').value || '').toUpperCase();
+  const zip    = intl ? (document.getElementById('coPostal').value || '').trim() : (document.getElementById('coZip').value || '').trim();
   const unit = i => (isZelle && i.hasSurcharge && i.basePrice != null ? +i.basePrice : +i.price) || 0;
   const lineCents = [];
   let subCents = 0, cardCents = 0;
@@ -2854,7 +2975,10 @@ function _checkoutTotals(method) {
     for (let k = 0; k < n; k++) lineCents.push(c);
     subCents += c * n; cardCents += Math.round((+i.price || 0) * 100) * n;
   });
-  const ship = _shippingFor(pais, _freeShipBase());
+  // Internacional por WhatsApp/Zelle: el envío se sigue cotizando por WhatsApp (envio 0, como
+  // lo guarda cacusa-admin); solo el pago con tarjeta lleva el precio de USPS.
+  let ship = _shippingFor(paisSel, _freeShipBase());
+  if (intl && ship.intl && method !== 'square') ship = { cost: 0, free: false, quote: true, none: false, intl: true, estimate: ship.loading ? null : ship.cost, service: ship.service };
   const shipCents = Math.round((ship.cost || 0) * 100);
   const taxable = lineCents.map(() => true);
   if (shipCents > 0) { lineCents.push(shipCents); taxable.push(SHIPPING_TAXABLE); }
@@ -2862,7 +2986,7 @@ function _checkoutTotals(method) {
   const cpCents = (_cpCode && _cpType && !_cpIsFreeShip()) ? couponCentsFor(_cpType, _cpAmount, preTax) : 0;
   const gcBal = (_gcCode && _gcBalance > 0) ? Math.round(_gcBalance * 100) : 0;
   const gcCents = Math.min(gcBal, Math.max(0, preTax - cpCents));
-  const rule = taxRuleFor(pais, estado, zip, TAX_COLLECT_STATES);
+  const rule = intl ? null : taxRuleFor(pais, estado, zip, TAX_COLLECT_STATES); // exportación: sin impuesto
   const plan = orderTaxPlan(lineCents, cpCents, gcCents, rule, taxable);
   const taxLabel = !rule ? t('store.tax', 'Impuesto') : pais === 'EC' ? t('store.taxEc', rule.label) : rule.label;
   return {
@@ -2875,7 +2999,11 @@ function _checkoutTotals(method) {
 }
 
 function renderCheckoutSummary() {
-  const payMethod   = (document.querySelector('.pay-method-opt.selected') || {}).dataset?.method || 'square';
+  let payMethod     = (document.querySelector('.pay-method-opt.selected') || {}).dataset?.method || 'square';
+  // 7 dic: internacional se pide la cotización de USPS (con caché del lado del servidor) y, con
+  // precio, el resumen es el del pago con tarjeta (Zelle no se ofrece a estos países).
+  const _intlSel    = _isQuoteCountry(_coPaisValue()) && !_cartAllNoShip();
+  if (_intlSel) { _intlEnsureQuote(_coCountryCode()); if (!_intlWaOnly()) payMethod = 'square'; }
   const isZelle     = payMethod === 'zelle';
   const T           = _checkoutTotals(payMethod);
   // El resumen muestra el subtotal con tarjeta y, si es Zelle, la línea "Descuento Zelle" con la
@@ -2889,10 +3017,29 @@ function renderCheckoutSummary() {
   const grandTotal = T.total;
 
   document.getElementById('coSubtotal').textContent = '$' + subtotal.toFixed(2);
-  document.getElementById('coEnvio').textContent    = _ship.none ? (__LANG === 'en' ? 'No shipping' : 'Sin envío') : _ship.quote ? (__LANG === 'en' ? 'Quoted on WhatsApp' : 'Se cotiza por WhatsApp') : (free ? t('store.coFree', 'Gratis') : '$' + shippingCost.toFixed(2));
+  const _en = __LANG === 'en';
+  document.getElementById('coEnvio').textContent    = _ship.none ? (_en ? 'No shipping' : 'Sin envío')
+    : _ship.nocountry ? (_en ? 'Choose your country' : 'Elige tu país')
+    : _ship.loading ? (_en ? 'Calculating…' : 'Calculando…')
+    : _ship.quote ? (_en ? 'Quoted on WhatsApp' : 'Se cotiza por WhatsApp')
+    : _ship.intl ? '$' + shippingCost.toFixed(2) + (_en ? ' (estimated)' : ' (estimado)')
+    : (free ? t('store.coFree', 'Gratis') : '$' + shippingCost.toFixed(2));
   const shipHint = document.getElementById('coShipHint');
-  if (shipHint) shipHint.textContent = _ship.none ? (__LANG === 'en' ? 'Your order has no shipping charge.' : 'Tu pedido no lleva costo de envío.')
-    : (free || _ship.quote) ? '' : _freeShipMissingText(_freeShipRemaining(_freeShipBase()));
+  if (shipHint) shipHint.textContent = _ship.none ? (_en ? 'Your order has no shipping charge.' : 'Tu pedido no lleva costo de envío.')
+    : _ship.nocountry ? ''
+    : _ship.loading ? (_en ? 'Calculating international shipping with USPS…' : 'Calculando el envío internacional con USPS…')
+    : (_ship.intl && _ship.quote) ? (_en ? 'We could not calculate international shipping right now. You can arrange it on WhatsApp.' : 'No pudimos calcular el envío internacional ahora. Puedes coordinarlo por WhatsApp.')
+    : (free || _ship.quote || _ship.intl) ? '' : _freeShipMissingText(_freeShipRemaining(_freeShipBase()));
+  // Aviso de envío estimado junto al precio (pedido de Robin, 7 dic): justo debajo de la línea de
+  // envío, en el orden de lectura (el lector de pantalla lo lee después del precio).
+  const shipIntl = document.getElementById('coShipIntl');
+  if (shipIntl) {
+    const showIntl = !!(_ship.intl && !_ship.quote && !_ship.loading);
+    shipIntl.hidden = !showIntl;
+    shipIntl.textContent = showIntl ? _intlNoteText(_ship.service) + ' ' + (_en
+      ? 'Free shipping from $' + SHIPPING.freeThreshold.toFixed(0) + ' applies to the U.S. only.'
+      : 'El envío gratis desde $' + SHIPPING.freeThreshold.toFixed(0) + ' aplica solo en EE.UU.') + (_cpIsFreeShip() ? (_en ? ' The free shipping code does not apply to international orders.' : ' El código de envío gratis no aplica a envíos internacionales.') : '') : '';
+  }
   _syncIntlMode();
   const taxLine = document.getElementById('coTaxLine');
   if (taxAmt > 0) {
@@ -3056,6 +3203,10 @@ function coGoStep2() {
     if (_missingAddr.includes('coCiudad')) _setCoInlineErr('coCiudad', _en ? 'Enter your city.' : 'Escribe tu ciudad.');
     return;
   }
+  if (pais === 'OTHER' && !_coCountryCode()) {
+    _markCoFieldError('coPaisOtro', errorEl, __LANG === 'en' ? 'Please choose your destination country.' : 'Por favor elige tu país de destino.');
+    return;
+  }
   if (pais === 'US') {
     const estado = document.getElementById('coEstado').value;
     const zip     = document.getElementById('coZip').value.trim();
@@ -3199,9 +3350,10 @@ function _coSquareCustomer() {
     lastname: document.getElementById('coApellido').value.trim(),
     phone:    document.getElementById('coTel').value.trim(),
     email:    (document.getElementById('coEmail').value || '').trim(),
-    country:  document.getElementById('coPais').value,
-    state:    document.getElementById('coEstado').value || undefined,
-    zip:      document.getElementById('coZip').value.trim() || undefined,
+    // 7 dic: código ISO del país (con "Otro", el de la lista); internacional: provincia/código postal.
+    country:  _coCountryCode() || document.getElementById('coPais').value,
+    state:    (_isQuoteCountry(_coPaisValue()) ? document.getElementById('coProvincia').value.trim() : document.getElementById('coEstado').value) || undefined,
+    zip:      (_isQuoteCountry(_coPaisValue()) ? document.getElementById('coPostal').value.trim() : document.getElementById('coZip').value.trim()) || undefined,
     city:     document.getElementById('coCiudad').value.trim(),
     address:  document.getElementById('coDireccion').value.trim(),
     apto:     document.getElementById('coApto').value.trim(),
@@ -3216,7 +3368,7 @@ function _walletsActive() {
   if (!ov || !ov.classList.contains('open') || !step2 || !step2.classList.contains('active')) return false;
   const method = (document.querySelector('.pay-method-opt.selected') || {}).dataset?.method || 'square';
   if (method !== 'square') return false;
-  if (_isQuoteCountry(document.getElementById('coPais').value)) return false;
+  if (_isQuoteCountry(document.getElementById('coPais').value) && (_intlWaOnly() || _intlLoading())) return false;
   return cart.length > 0 && !cart.some(_cartItemSoldOut);
 }
 function _walletsSync() {
@@ -3271,7 +3423,8 @@ document.getElementById('payBtn').addEventListener('click', async () => {
 
   const paisVal = document.getElementById('coPais').value;
   const estadoVal = document.getElementById('coEstado').value;
-  if (_isQuoteCountry(paisVal)) return; // países cotizados por WhatsApp: botón oculto (co-intl-mode)
+  // 7 dic: internacional con precio de USPS se paga con tarjeta; sin precio (o calculando), no.
+  if (_isQuoteCountry(paisVal) && (_intlWaOnly() || _intlLoading())) return;
   if (paisVal === 'US' && !estadoVal) {
     _markCoFieldError('coEstado', errorEl, t('store.coError2', 'Por favor selecciona tu estado.'));
     return;
@@ -3287,15 +3440,31 @@ document.getElementById('payBtn').addEventListener('click', async () => {
 
   const customer = _coSquareCustomer();
 
-  const _shippingCost = _shippingFor(paisVal, _freeShipBase()).cost;
+  const _shipInfo = _shippingFor(paisVal, _freeShipBase());
+  const _shippingCost = _shipInfo.cost;
+  // Internacional: se manda el envío que vio la clienta SOLO para comparar; si cacusa-square
+  // calcula otro, no cobra y devuelve el nuevo (SHIPPING_CHANGED). Nunca fija el precio.
+  const _expShip = _shipInfo.intl && !_shipInfo.quote && !_shipInfo.loading ? Math.round(_shippingCost * 100) : undefined;
 
   try {
     const resp = await fetch(SQUARE_WORKER_URL, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ items: expandCartForOrder(cart), customer, shippingCost: _shippingCost, giftCardCode: _gcCode || undefined, couponCode: _cpCode || undefined })
+      body: JSON.stringify({ items: expandCartForOrder(cart), customer, shippingCost: _shippingCost, expectedShippingCents: _expShip, giftCardCode: _gcCode || undefined, couponCode: _cpCode || undefined })
     });
     const data = await resp.json();
+    if (data && data.code === 'INTL_SHIP_UNAVAILABLE') {
+      _intlQ.status = 'fail'; _intlQ.data = null;
+      renderCheckoutSummary();
+      const _e = new Error(__LANG === 'en' ? 'We could not calculate international shipping right now — please arrange your order on WhatsApp' : 'No pudimos calcular el envío internacional ahora — coordina tu pedido por WhatsApp');
+      _e.friendly = true; throw _e;
+    }
+    if (data && data.code === 'SHIPPING_CHANGED' && Number.isInteger(data.shippingCents) && _intlQ.data) {
+      _intlQ.data = { ..._intlQ.data, cents: data.shippingCents, amount: data.shippingCents / 100 };
+      renderCheckoutSummary();
+      const _e = new Error(__LANG === 'en' ? 'The shipping cost was updated to $' + (data.shippingCents / 100).toFixed(2) + '. Review the total and pay again' : 'El costo de envío se actualizó a $' + (data.shippingCents / 100).toFixed(2) + '. Revisa el total y vuelve a pagar');
+      _e.friendly = true; throw _e;
+    }
 
     // La tarjeta cubre el total → no se puede cobrar $0 por Square: usar WhatsApp.
     if (data && data.giftCardCoversTotal) {
@@ -3437,7 +3606,7 @@ function buildWhatsAppUrl(opts = {}) {
   const apellido = document.getElementById('coApellido').value.trim();
   const tel      = document.getElementById('coTel').value.trim();
   const ciudad   = document.getElementById('coCiudad').value.trim();
-  const pais     = document.getElementById('coPais').value;
+  const pais     = _coCountryCode() || document.getElementById('coPais').value;
   const direccion = document.getElementById('coDireccion').value.trim();
   const notas    = document.getElementById('coNotas').value.trim();
 
@@ -3445,7 +3614,9 @@ function buildWhatsAppUrl(opts = {}) {
   const WT       = _checkoutTotals(isZelle ? 'zelle' : 'whatsapp');
   const total    = WT.subtotal;
   const _waShipInfo = WT.ship;
-  const envio    = _waShipInfo.none ? (_waEN ? 'No shipping' : 'Sin envío') : _waShipInfo.quote ? (_waEN ? 'to be quoted on WhatsApp' : 'por cotizar por WhatsApp') : (_waShipInfo.free ? (_waEN ? 'Free' : 'Gratis') : '$' + SHIPPING.cost.toFixed(2));
+  const _waIntlEst = _waShipInfo.intl && _waShipInfo.estimate > 0
+    ? (_waEN ? ' (USPS estimate: $' : ' (estimado USPS: $') + _waShipInfo.estimate.toFixed(2) + (_waShipInfo.service ? ', ' + _waShipInfo.service : '') + ')' : '';
+  const envio    = _waShipInfo.none ? (_waEN ? 'No shipping' : 'Sin envío') : _waShipInfo.quote ? (_waEN ? 'to be quoted on WhatsApp' : 'por cotizar por WhatsApp') + _waIntlEst : (_waShipInfo.free ? (_waEN ? 'Free' : 'Gratis') : '$' + SHIPPING.cost.toFixed(2));
   const _waEstado = WT.estado;
   const _waZip    = WT.zip;
   const _waTax = WT.tax;
@@ -3588,7 +3759,12 @@ document.getElementById('waFallbackBtn').addEventListener('click', async e => {
   // Registrar pedido en el admin
   const apellido   = document.getElementById('coApellido').value.trim();
   const ciudad     = document.getElementById('coCiudad').value.trim();
-  const pais       = document.getElementById('coPais').value;
+  const _paisSel   = document.getElementById('coPais').value;
+  if (_paisSel === 'OTHER' && !_coCountryCode()) {
+    _markCoFieldError('coPaisOtro', errorEl, __LANG === 'en' ? 'Please choose your destination country.' : 'Por favor elige tu país de destino.');
+    return;
+  }
+  const pais       = _coCountryCode() || _paisSel; // 7 dic: código ISO real (antes "OTHER")
   if (pais === 'US' && !(document.getElementById('coEstado').value || '')) {
     _markCoFieldError('coEstado', errorEl, t('store.coError2', 'Por favor selecciona tu estado.'));
     return;
