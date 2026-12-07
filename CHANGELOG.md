@@ -12,6 +12,11 @@ catálogo, no versionamiento del sitio.
 Para el historial detallado de cualquier cambio, ver el repo privado o el
 historial de git de este repositorio (`git log`).
 
+## 2026-12-07 — Envío internacional con precio de USPS y pago con tarjeta
+
+- Fuera de EE.UU. y Ecuador (Colombia, Perú, México y "Otro", ahora con lista de países) el checkout muestra el costo ESTIMADO de envío de USPS (el más barato entre First-Class Package International y Priority Mail International) con un aviso de que puede variar, y permite pagar con tarjeta, Apple Pay o Google Pay. Coordinar por WhatsApp sigue disponible y es lo que queda si USPS no responde.
+- Sin envío gratis desde $90 (solo EE.UU.), sin cupón de envío gratis y sin impuesto de EE.UU. El monto lo recalcula el servidor; la guía se sigue haciendo a mano en Click-N-Ship.
+
 ## 2026-12-02 — Un producto en más de una categoría
 
 - Campo opcional `extraCategories` (máx. 3) en cada producto de `data/products.json`: además de su categoría principal (`category`), el producto aparece en el filtro, el listado, la página física y los contadores de esas categorías. La ficha, el canonical, las migas, el JSON-LD y el catálogo `<noscript>` siguen solo con la principal (una sola URL por producto). Se asigna desde el panel ("También aparece en").

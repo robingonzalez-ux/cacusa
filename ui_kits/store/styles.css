@@ -1032,3 +1032,10 @@ a.cat-tile{display:block;text-decoration:none;color:inherit;background:var(--pin
 
 /* Wave 3: con "Pago rápido" visible, la tarjeta Square/Tarjeta no repite Apple Pay / Google Pay. */
 .wallets-on .pm-badges .pm-badge:not(:last-child){display:none}
+/* Envío internacional con USPS (7 dic): aviso de envío estimado junto al precio; con precio de
+   USPS se paga con tarjeta (sin Zelle); mientras se calcula, el botón de pagar queda inactivo. */
+.co-ship-intl{margin:-2px 0 12px;font-family:var(--fu);font-size:12px;line-height:1.5;color:var(--ink);font-style:italic}
+.co-ship-intl[hidden]{display:none}
+#coPaisOtroWrap[hidden],#coIntlAddrWrap[hidden]{display:none}
+.co-intl-card .pay-method-opt[data-method="zelle"],.co-intl-card #zelleTrustNote,.co-intl-card #zelleBtn{display:none!important}
+.co-intl-loading #payBtn{opacity:.55;cursor:progress}
