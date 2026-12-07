@@ -7127,7 +7127,14 @@ async function handleUspsSchedulePickup(body, env, origin, ctx) {
   const detected = todays.length;
   const clientas = todays.map(o => [o.cliente && o.cliente.nombre, o.cliente && o.cliente.apellido].filter(Boolean).join(' ').trim() || `#${o.id}`).slice(0, 50);
   if (body.preview === true) {
-    return ok({ ok: true, preview: true, date: today, detected, clientas }, origin);
+    // 8 dic: la vista previa muestra la dirección donde pasará el cartero (la de USPS_FROM_ADDRESS),
+    // solo calle, ciudad, estado y ZIP (sin nombre ni teléfono), para que Robin la confirme antes de pedir.
+    let desde = '';
+    try {
+      const f = JSON.parse(env.USPS_FROM_ADDRESS || '{}');
+      desde = [f.streetAddress, f.secondaryAddress, [f.city, f.state].filter(Boolean).join(', '), f.ZIPCode].filter(Boolean).join(' · ').slice(0, 160);
+    } catch (_) {}
+    return ok({ ok: true, preview: true, date: today, detected, clientas, desde }, origin);
   }
 
   const packageCount = detected;
