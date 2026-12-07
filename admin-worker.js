@@ -6648,7 +6648,7 @@ async function handleUspsRateCheck(body, env, origin) {
     // Lista u objeto: se toman los números de cuenta (10 dígitos) que aparezcan.
     claimAccounts = [...new Set((JSON.stringify(c.payment_accounts || '').match(/\d{10}/g) || []))];
   } catch (_) {}
-  const accounts = [...new Set([String(env.USPS_EPS_ACCOUNT || '').replace(/\D/g, ''), ...claimAccounts].filter(Boolean))].slice(0, 2);
+  const accounts = [...new Set([String(env.USPS_EPS_ACCOUNT || '').replace(/\D/g, ''), ...claimAccounts].filter(Boolean))].slice(0, 5);
   const intentos = [];
   const commercialPublished = await quote({ priceType: 'COMMERCIAL' });
   intentos.push({ como: 'comercial publicado, sin cuenta', ...commercialPublished });
@@ -6656,21 +6656,23 @@ async function handleUspsRateCheck(body, env, origin) {
   for (const acct of accounts) {
     const q = await quote({ priceType: 'COMMERCIAL', accountType: 'EPS', accountNumber: acct });
     intentos.push({ como: `comercial con tu cuenta EPS ${acct}`, ...q });
-    commercialAccount = { ...q, account: acct };
-    if (q.price != null) break;
+    // 7 dic: USPS (representante) pregunta con cuál EPS se cotiza (1000495240 o 1000495244) porque la tarifa
+    // puede estar ligada a una EPS distinta de la configurada. Se consultan TODAS las del token (hasta 5).
+    // La principal (la configurada) manda en el encabezado; si falla y otra da precio, se usa esa.
+    if (!commercialAccount || (commercialAccount.price == null && q.price != null)) commercialAccount = { ...q, account: acct };
   }
   // 3 dic: la representante de ventas de USPS ofreció que la API dé la tarifa de Click-N-Ship, pero no
   // sabemos qué tipo de precio habilitan (CONTRACT, NSA o MRC). Se prueban con la misma cuenta y quedan
   // listados en `intentos`: el que USPS devuelva con precio es el bueno; los que rechace dejan su mensaje
   // de error (sirve para pedirle a la representante el dato exacto). Solo consulta, no compra nada.
   for (const pt of ['CONTRACT', 'NSA']) {
-    const acct = accounts[0];
-    if (!acct) break;
-    try {
-      const q = await quote({ priceType: pt, accountType: 'EPS', accountNumber: acct });
-      intentos.push({ como: `${pt} con tu cuenta EPS ${acct}`, ...q });
-    } catch (e) {
-      intentos.push({ como: `${pt} con tu cuenta EPS ${acct}`, error: String((e && e.message) || e).slice(0, 200) });
+    for (const acct of accounts) {
+      try {
+        const q = await quote({ priceType: pt, accountType: 'EPS', accountNumber: acct });
+        intentos.push({ como: `${pt} con tu cuenta EPS ${acct}`, ...q });
+      } catch (e) {
+        intentos.push({ como: `${pt} con tu cuenta EPS ${acct}`, error: String((e && e.message) || e).slice(0, 200) });
+      }
     }
   }
   // 5 dic — DESCUBRIMIENTO (solo consulta, no compra nada). Robin pidió buscar si el precio de Click-N-Ship
@@ -6696,6 +6698,12 @@ async function handleUspsRateCheck(body, env, origin) {
     originZIPCode: fromZip, destinationZIPCode: destZip,
     packageDescription: { weight: ingredients.weight, length: lengthIn, width: widthIn, height: heightIn, mailClass: 'ALL', packageValue: 100, mailingDate: ingredients.mailingDate },
   }) });
+  // Resumen arriba de todo: el precio más bajo que dio cualquier intento (con su etiqueta).
+  const conPrecio = intentos.filter(x => x.price != null);
+  if (conPrecio.length) {
+    const min = conPrecio.reduce((a, b) => (b.price < a.price ? b : a));
+    intentos.unshift({ como: `RESUMEN: precio más bajo entre ${conPrecio.length} intentos — ${min.como}`, price: min.price });
+  }
   // `commercial` se mantiene para paneles viejos: el de la cuenta si USPS lo dio, si no el publicado.
   const commercial = commercialAccount && commercialAccount.price != null ? commercialAccount : commercialPublished;
   const retail = await quote({ priceType: 'RETAIL' });
