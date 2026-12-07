@@ -34,6 +34,13 @@
  *                          Las 3 rutas: Origin exacto, rate-limit por IP en la DO, y apagadas
  *                          salvo config.payments.inlineWallets === true en data/products.json.
  *
+ * Envío internacional (7 dic): fuera de EE.UU. y Ecuador el envío es el precio real de USPS
+ *   (International Prices v3) que calcula cacusa-admin en /internal/intl-ship-quote (este Worker
+ *   no tiene secretos de USPS; se autentica con ORDER_INGEST_KEY por el Service Binding). Lo usan
+ *   igual el link de pago, /quote y /pay/token (priceCart). Sin envío gratis desde el umbral, sin
+ *   cupón freeship y sin impuesto (exportación: taxRuleFor() no cobra fuera de US/EC). Si USPS no
+ *   responde: error INTL_SHIP_UNAVAILABLE y la tienda cae a "coordinar por WhatsApp".
+ *
  * Precio con tarjeta e impuesto (decisiones de Robin, 30 nov):
  *   - cardPrice(): base × 1.04 redondeado al dólar entero (misma copia en la tienda y en
  *     cacusa-admin).
@@ -454,7 +461,7 @@ function validateItems(items, products, combos, shipping, surcharges = {}, idiom
   const allNoShip = lineNoShip.length > 0 && lineNoShip.every(Boolean);
   const serverShipping = shippingAmount(shipping.cost, shipping.freeThreshold, subtotal, allNoShip);
 
-  return { validatedItems, serverShipping };
+  return { validatedItems, serverShipping, allNoShip };
 }
 
 // ── Gift cards / cupones (KV compartido con cacusa-admin) ────────────────────
@@ -925,6 +932,32 @@ const CUSTOMER_FIELD_MAX = {
   name: 100, lastname: 100, email: 120, phone: 30, address: 200, apto: 200,
   city: 200, state: 200, zip: 200, country: 200, notes: 500, idioma: 5,
 };
+// ── Envío internacional (7 dic) ─────────────────────────────────────────────────
+// Destinos que NO son internacionales para este flujo (misma lista que INTL_NOT_INTL en
+// cacusa-admin): EE.UU. y territorios con correo doméstico, y Ecuador (envío propio).
+const INTL_NOT_INTL = new Set(['US', 'EC', 'PR', 'GU', 'VI', 'AS', 'MP', 'UM', 'FM', 'MH', 'PW']);
+function isIntlCountry(cc) { return /^[A-Z]{2}$/.test(String(cc || '')) && !INTL_NOT_INTL.has(String(cc)); }
+const INTL_SHIP_UNAVAILABLE_MSG = 'No pudimos calcular el envío internacional ahora. Coordina tu pedido por WhatsApp.';
+// Precio de USPS para (país, piezas, valor): lo calcula cacusa-admin (tiene las credenciales y la
+// caché de KV). null si no hay precio (USPS caído, país/paquete no admitido, sin binding…).
+async function fetchIntlShipping(env, country, pieces, valueCents) {
+  if (!env.ORDER_INGEST_KEY) return null;
+  try {
+    const r = await adminFetch(env, '/internal/intl-ship-quote', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Order-Ingest-Key': env.ORDER_INGEST_KEY },
+      body: JSON.stringify({ country, pieces, valueCents }),
+    });
+    if (!r.ok) { console.error('intl-ship-quote respondió', r.status); return null; }
+    const d = await r.json().catch(() => null);
+    if (!d || d.ok !== true || !Number.isInteger(d.cents) || d.cents <= 0 || d.cents > 100000) return null;
+    return d;
+  } catch (e) {
+    console.error('intl-ship-quote error:', e.message);
+    return null;
+  }
+}
+
 function capCustomer(c) {
   if (!c || typeof c !== 'object') return c;
   const out = { ...c };
@@ -967,6 +1000,7 @@ async function priceCart(body, env) {
   const items = body && body.items;
   const customer = capCustomer(body && body.customer);
   const isEcuador = (customer?.country || '') === 'EC';
+  const isIntl = isIntlCountry(customer?.country);
 
   if (!items || !Array.isArray(items) || items.length === 0) {
     return { error: 'El carrito está vacío', status: 400 };
@@ -981,8 +1015,17 @@ async function priceCart(body, env) {
   if (!customer?.country) {
     return { error: 'Falta el país del cliente', status: 400 };
   }
-  if (!isEcuador && (!customer?.state || !customer?.zip)) {
+  // 7 dic: un país que no es EE.UU., Ecuador ni un código ISO internacional válido se rechaza
+  // (antes la tienda nunca mandaba otro país a este Worker). Internacional: estado/código postal
+  // opcionales (no hay impuesto que calcular con ellos).
+  if (!isEcuador && !isIntl && customer.country !== 'US') {
+    return { error: 'País no válido', status: 400 };
+  }
+  if (customer.country === 'US' && (!customer?.state || !customer?.zip)) {
     return { error: 'Falta el estado/ZIP del cliente', status: 400 };
+  }
+  if (isIntl && (!String(customer.address || '').trim() || !String(customer.city || '').trim())) {
+    return { error: 'Falta la dirección o la ciudad de envío', status: 400 };
   }
   if (!env.SQUARE_ACCESS_TOKEN || !env.SQUARE_LOCATION_ID) {
     return { error: 'Worker no configurado — faltan credenciales Square', status: 500 };
@@ -996,7 +1039,7 @@ async function priceCart(body, env) {
   }
 
   // ── Server-side price validation ────────────────────────────────────────
-  let validatedItems, serverShipping, payments = {}, collectStates = null;
+  let validatedItems, serverShipping, allNoShip = false, payments = {}, collectStates = null;
   try {
     const [catalog, surcharges] = await Promise.all([
       fetchCatalog(),
@@ -1004,7 +1047,7 @@ async function priceCart(body, env) {
     ]);
     payments = catalog.payments || {};
     collectStates = catalog.collectStates || null;
-    ({ validatedItems, serverShipping } = validateItems(items, catalog.products, catalog.combos, catalog.shipping, surcharges, customer?.idioma));
+    ({ validatedItems, serverShipping, allNoShip } = validateItems(items, catalog.products, catalog.combos, catalog.shipping, surcharges, customer?.idioma));
   } catch (e) {
     console.error('Catalog/validation error:', e.message);
     return { error: 'No se pudo validar el carrito: ' + e.message, status: 400 };
@@ -1024,12 +1067,32 @@ async function priceCart(body, env) {
   // Auditoría (20 sep, F10): subtotal real de los productos, ANTES de sumar envío/impuesto.
   const itemsCents = lines.reduce((s, l) => s + l.cents, 0);
 
+  // ── Envío internacional (7 dic): precio real de USPS, nunca el del navegador ──
+  // Sin envío gratis desde el umbral (solo EE.UU.) y sin cupón freeship. Piezas = líneas (una por
+  // unidad, igual que la tienda) y valor = subtotal con tarjeta: la tienda pide la MISMA cotización
+  // con los mismos 2 números, por eso lo que vio la clienta y lo que se cobra coinciden.
+  // Carrito todo "No cobrar envío": $0, sin cotizar (como en el resto de países).
+  let intlShip = null;
+  if (isIntl && !allNoShip) {
+    intlShip = await fetchIntlShipping(env, customer.country, validatedItems.length, itemsCents);
+    if (!intlShip) return { error: INTL_SHIP_UNAVAILABLE_MSG, status: 503, code: 'INTL_SHIP_UNAVAILABLE' };
+    serverShipping = intlShip.cents / 100;
+    // Si la tienda mandó el envío que mostró, y el de ahora es otro, no se cobra: vuelve a mostrar.
+    const shown = body.expectedShippingCents;
+    if (Number.isInteger(shown) && shown !== intlShip.cents) {
+      return { error: customer?.idioma === 'en' ? 'The shipping cost changed. Please review it and try again.' : 'El costo de envío cambió. Revísalo e intenta de nuevo.',
+        status: 409, code: 'SHIPPING_CHANGED', shippingCents: intlShip.cents };
+    }
+  } else if (isIntl) {
+    serverShipping = 0;
+  }
+
   // ── Cupón de envío gratis (beneficio de Cacusa Lovers) ────────────────
   // Va ANTES de armar la línea de envío. El envío se recalcula siempre en el servidor
   // ignorando lo que mande el cliente, así que este es el único punto donde el cupón
   // puede anularlo de verdad: si esto no estuviera, la tienda mostraría "envío gratis"
   // y Square igual cobraría los $10 — la clienta pagaría más de lo que vio.
-  if (serverShipping > 0) {
+  if (serverShipping > 0 && !isIntl) {
     const cpEarly = (body.couponCode || '').toString().trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '');
     if (cpEarly) {
       const c = await couponLoadValid(env, cpEarly, customer?.email, customer?.phone);
@@ -1039,7 +1102,7 @@ async function priceCart(body, env) {
 
   // ── Línea de envío (calculada en el servidor) ─────────────────────────
   if (serverShipping > 0) {
-    lines.push({ name: 'Envío', cents: Math.round(serverShipping * 100), shipping: true });
+    lines.push({ name: intlShip ? `Envío internacional estimado (${intlShip.service})`.slice(0, 500) : 'Envío', cents: Math.round(serverShipping * 100), shipping: true });
   }
 
   // ── Impuesto: IVA 15% Ecuador o sales tax por estado/ZIP (config.tax.collectStates) ──
@@ -1050,7 +1113,7 @@ async function priceCart(body, env) {
   const gcCode = (body.giftCardCode || '').toString().trim().toUpperCase();
   const cpCode = (body.couponCode || '').toString().trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '');
   return {
-    customer, isEcuador, validatedItems, serverShipping, lines, taxRule,
+    customer, isEcuador, isIntl, intlShip, validatedItems, serverShipping, lines, taxRule,
     taxable: lines.map(l => !l.shipping || SHIPPING_TAXABLE),
     itemsCents, preTaxCents, gcCode, cpCode, payments,
     // Se completan en planCart() con los descuentos ya decididos:
@@ -1207,6 +1270,12 @@ function buildPendingOrder(ctx, o) {
       // admin no tenía forma de saber qué cupón se usó, y /coupon/burn (público)
       // rechaza cualquier pedido sin cuponAplicado === code.
       cuponAplicado: ctx.cpCode || undefined,
+      // 7 dic: envío internacional cotizado con USPS (cacusa-admin lo guarda en el pedido para que
+      // Robin haga la guía en Click-N-Ship con el mismo servicio). Solo datos del servidor.
+      envioIntl: ctx.intlShip ? {
+        country: ctx.intlShip.country, mailClass: ctx.intlShip.mailClass, service: ctx.intlShip.service,
+        amount: ctx.intlShip.amount, package: ctx.intlShip.package, pieces: ctx.intlShip.pieces, quotedAt: ctx.intlShip.quotedAt,
+      } : undefined,
       // Cierra la carrera real documentada en la ronda anterior (22 sep): el guard
       // `orderForwarded` (chequear-y-luego-escribir, no atómico) puede dejar pasar 2
       // entregas casi simultáneas del mismo webhook de Square (o, desde wave 3, el
@@ -1251,7 +1320,7 @@ async function sha256Hex(s) {
 
 async function handleCreatePaymentLink(body, env, allowed) {
   const ctx = await priceCart(body, env);
-  if (ctx.error) return jsonError(ctx.error, ctx.status, allowed);
+  if (ctx.error) return jsonError(ctx.error, ctx.status, allowed, priceErrorExtra(ctx));
   const { customer, validatedItems, gcCode, cpCode } = ctx;
 
   // ── Cupón de descuento (solo descuento en Square — el burn real ocurre en el webhook) ──
@@ -1486,13 +1555,13 @@ async function handlePayConfig(env, allowed) {
 // POST /quote — total autoritativo + líneas para el paymentRequest del SDK.
 async function handleQuote(body, env, allowed) {
   const q = await quoteCart(body, env);
-  if (q.error) return jsonError(q.error, q.status, allowed);
+  if (q.error) return jsonError(q.error, q.status, allowed, priceErrorExtra(q));
   if (!walletsEnabled(q.ctx.payments, env)) return jsonError('Pago no disponible', 403, allowed);
   if (q.giftCardCoversTotal) return jsonOk({ ok: true, giftCardCoversTotal: true }, allowed);
   const en = q.ctx.customer?.idioma === 'en';
   const money = c => (c / 100).toFixed(2);
   const lines = [{ label: 'Subtotal', amount: money(q.ctx.itemsCents) }];
-  lines.push({ label: en ? 'Shipping' : 'Envío', amount: money(Math.round((q.ctx.serverShipping || 0) * 100)) });
+  lines.push({ label: q.ctx.intlShip ? (en ? 'Estimated international shipping' : 'Envío internacional estimado') : (en ? 'Shipping' : 'Envío'), amount: money(Math.round((q.ctx.serverShipping || 0) * 100)) });
   if (q.ctx.taxCents > 0) lines.push({ label: q.ctx.taxLabel || (en ? 'Tax' : 'Impuesto'), amount: money(q.ctx.taxCents) });
   const discountCents = q.gcExpectedCents + q.cpDiscountCents;
   const ap = afterpayLimitsCents(q.ctx.payments);
@@ -1535,7 +1604,7 @@ async function handlePayToken(body, env, allowed) {
   if (!Number.isInteger(expectedTotalCents)) return jsonError('Falta el total cotizado', 400, allowed);
 
   const q = await quoteCart(body, env);
-  if (q.error) return jsonError(q.error, q.status, allowed);
+  if (q.error) return jsonError(q.error, q.status, allowed, priceErrorExtra(q));
   const ctx = q.ctx;
   if (!walletsEnabled(ctx.payments, env)) return jsonError('Pago no disponible', 403, allowed);
   if (q.giftCardCoversTotal || !(q.netCents > 0)) {
@@ -1658,7 +1727,7 @@ async function handlePayToken(body, env, allowed) {
       locality: customer.city ? String(customer.city).slice(0, 100) : undefined,
       administrative_district_level_1: customer.state ? String(customer.state).slice(0, 100) : undefined,
       postal_code: customer.zip ? String(customer.zip).slice(0, 20) : undefined,
-      country: customer.country === 'EC' ? 'EC' : 'US',
+      country: /^[A-Z]{2}$/.test(String(customer.country || '')) ? customer.country : 'US',
       first_name: customer.name ? String(customer.name).slice(0, 100) : undefined,
       last_name: customer.lastname ? String(customer.lastname).slice(0, 100) : undefined,
     };
@@ -1836,8 +1905,14 @@ function corsHeaders(origin) {
   };
 }
 
-function jsonError(msg, status, origin) {
-  return new Response(JSON.stringify({ error: msg }), {
+// 7 dic: código opcional para que la tienda reaccione (INTL_SHIP_UNAVAILABLE → WhatsApp,
+// SHIPPING_CHANGED → vuelve a mostrar el envío).
+function priceErrorExtra(r) {
+  if (!r || !r.code) return undefined;
+  return r.shippingCents != null ? { code: r.code, shippingCents: r.shippingCents } : { code: r.code };
+}
+function jsonError(msg, status, origin, extra) {
+  return new Response(JSON.stringify({ error: msg, ...(extra || {}) }), {
     status,
     headers: { 'Content-Type': 'application/json', ...corsHeaders(origin) }
   });

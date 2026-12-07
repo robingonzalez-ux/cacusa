@@ -236,6 +236,17 @@ export default {
         if (!ORIGIN_ALLOWLIST.includes(origin) && !isInternalIngest(request, env)) return err('No permitido', 403, allowOrigin);
         return await handleSurchargesLoad(env, allowOrigin);
       }
+      // Envío internacional (7 dic): precio real de USPS para el checkout. Pública para la tienda
+      // (Origin exacto + límite por IP) o interna para cacusa-square (ORDER_INGEST_KEY), que es la
+      // que decide lo que se cobra. Ver handleIntlShipQuote().
+      if (path.endsWith('/pub/intl-ship-quote')) {
+        if (!ORIGIN_ALLOWLIST.includes(origin)) return err('No permitido', 403, allowOrigin);
+        return await handleIntlShipQuote(body, env, allowOrigin, request, false);
+      }
+      if (path.endsWith('/internal/intl-ship-quote')) {
+        if (!isInternalIngest(request, env)) return err('No permitido', 403, allowOrigin);
+        return await handleIntlShipQuote(body, env, allowOrigin, request, true);
+      }
       if (path.endsWith('/pub/markets')) {
         if (!ORIGIN_ALLOWLIST.includes(origin)) return err('No permitido', 403, allowOrigin);
         return await handleMarketsLoad(env, allowOrigin);
@@ -858,6 +869,9 @@ function buildOrderCore(order, { strictPago, allowTarjeta }) {
     // si el consumo que le pedían correspondía a un pedido real. Ver
     // handleCouponBurnPublic() más abajo.
     cuponAplicado: str(order.cuponAplicado, 40) || undefined,
+    // 7 dic: envío internacional cotizado con USPS (servicio, monto, paquete estimado). Solo lo
+    // trae un pedido con tarjeta ya cobrado (cacusa-square, camino trusted); nunca uno público.
+    envioIntl: allowTarjeta ? intlShipInfoForOrder(order.envioIntl) : undefined,
     cliente: {
       nombre:    str(cliente.nombre,   100),
       apellido:  str(cliente.apellido, 100),
@@ -4618,6 +4632,13 @@ ${ctaHtml}
 
 // Correo de confirmación de pedido — se dispara desde handleOrder()/handleOrderManual()
 // justo después de persistir el pedido de verdad (nunca antes, nunca en un reintento).
+// 7 dic: nota del envío internacional estimado (pedido de Robin) debajo de la línea de envío.
+function intlEmailNote(info, lang) {
+  const txt = lang === 'en'
+    ? `${esc(info.servicio || 'USPS')}. Estimated international shipping. The final cost may vary depending on the shipping date and the package's actual weight; if it changes, we'll contact you before shipping.`
+    : `${esc(info.servicio || 'USPS')}. Envío internacional estimado. El costo final puede variar según la fecha de envío y el peso real del paquete; si cambia, te contactamos antes de enviar.`;
+  return `<tr><td colspan="2" style="padding:0 0 6px;text-align:left;font-family:Arial,Helvetica,sans-serif;font-size:11px;line-height:1.5;color:#96486F;font-style:italic;">${txt}</td></tr>`;
+}
 function orderConfirmationEmailContent(order, lang) {
   const nombre = (order.cliente && order.cliente.nombre || '').trim();
   const numeroRaw = String(order.numero || ('#' + order.id));
@@ -4640,6 +4661,7 @@ ${money(p.price * (p.qty || 1))}
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-bottom:6px;">
 ${totalsRow(lang === 'en' ? 'Subtotal' : 'Subtotal', order.subtotal)}
 ${totalsRow(lang === 'en' ? 'Shipping' : 'Envío', order.envio)}
+${order.envioIntl ? intlEmailNote(order.envioIntl, lang) : ''}
 ${order.descuento > 0 ? totalsRow(lang === 'en' ? 'Discount' : 'Descuento', -order.descuento).replace('$-', '−$') : ''}
 ${order.impuesto ? totalsRow(lang === 'en' ? 'Tax' : 'Impuesto', order.impuesto) : ''}
 <tr><td style="padding:8px 0 0;text-align:left;font-family:Arial,Helvetica,sans-serif;font-size:14px;font-weight:700;color:#8B2A5A;border-top:1.5px solid #C0336E;">Total</td>
@@ -8994,6 +9016,208 @@ async function runAutoEmails(env, { dryRun = false, subreqMax = AUTO_MAIL_SUBREQ
   out.llamadas = budget.n;
   return out;
 }
+
+// ═══ Envío internacional con precio real de USPS (7 dic) ═════════════════════════════════
+// La tienda (checkout) muestra el envío internacional (fuera de EE.UU. y Ecuador) con el precio
+// de la API International Prices v3 de USPS (spec international-prices v3.3.12, scope OAuth
+// `international-prices`) y deja pagar con tarjeta. La guía la sigue haciendo Robin a mano en
+// Click-N-Ship: acá SOLO se cotiza (nunca se compra nada).
+//   POST /pub/intl-ship-quote       (tienda, Origin exacto, límite por IP) → precio que ve la clienta
+//   POST /internal/intl-ship-quote  (cacusa-square, ORDER_INGEST_KEY)      → el MISMO cálculo, para
+//                                   cobrar. cacusa-square nunca usa el precio que manda el navegador.
+// Las 2 rutas devuelven lo mismo para (país, piezas, valor) porque las 2 leen la misma caché de KV.
+// Endpoint: /base-rates-list/search con mailClass 'ALL' (UNA llamada trae First-Class y Priority);
+// se descartan tarifas planas (cajas/sobres Flat Rate), ECOMPRO, entrada en un International
+// Service Center (ISC: es para quien deja la carga en el centro internacional, no en una oficina)
+// y categorías de carta/sobre (LETTERS/CARDS/FLATS: mandamos una cajita).
+const INTL_PRICES_PATH = '/international-prices/v3/base-rates-list/search';
+const INTL_FC = 'FIRST-CLASS_PACKAGE_INTERNATIONAL_SERVICE';
+const INTL_PMI = 'PRIORITY_MAIL_INTERNATIONAL';
+const INTL_SERVICE_NAMES = {
+  [INTL_FC]: 'USPS First-Class Package International Service',
+  [INTL_PMI]: 'USPS Priority Mail International',
+};
+// Límites de First-Class Package International Service. El spec de precios NO los trae (remite al
+// International Mail Manual, IMM 250): 4 lb (64 oz) y $400 de valor de la mercadería. Si el
+// paquete estimado o el valor los superan, se usa Priority Mail International aunque USPS
+// devuelva un precio de First-Class. Si USPS no devuelve First-Class (país o paquete no
+// admitido), también queda Priority.
+const INTL_FC_MAX_WEIGHT_OZ = 64;
+const INTL_FC_MAX_VALUE_CENTS = 40000;
+// Peso/medidas ESTIMADOS: el paquete por defecto del catálogo (config.shipping.uspsDefaultPackage,
+// hoy 4 oz, 6×4×2 in) para 1 pieza; cada pieza adicional suma INTL_EXTRA_OZ_PER_PIECE onzas y cada
+// INTL_PIECES_PER_EXTRA_INCH piezas adicionales, 1 pulgada de alto a la caja.
+const INTL_EXTRA_OZ_PER_PIECE = 1;
+const INTL_PIECES_PER_EXTRA_INCH = 3;
+const INTL_MAX_PIECES = 50;
+const INTL_MAX_VALUE_CENTS = 1000000;
+const INTL_BASE_PACKAGE_FALLBACK = { weightOz: 4, lengthIn: 6, widthIn: 4, heightIn: 2 };
+// Caché por (país, paquete): las tarifas internacionales van por grupo de país, no por código
+// postal, y cambian solo en fechas oficiales. 6 h = pocas llamadas y el precio casi nunca se
+// mueve entre lo que vio la clienta y el cobro.
+const INTL_QUOTE_CACHE_TTL = 6 * 3600;
+// Tope propio de llamadas REALES a USPS por día (las de caché no cuentan). La cuota de esta API
+// no está confirmada; con ~5 pedidos internacionales al mes sobra. Sin cupo: "coordinar por WhatsApp".
+const INTL_USPS_DAILY_BUDGET = 60;
+const INTL_PUBLIC_RL = { max: 20, windowSec: 600 };
+// Destinos que no son "internacionales" para este flujo: EE.UU. y sus territorios/estados libres
+// asociados (correo doméstico) y Ecuador (tiene su propio envío).
+const INTL_NOT_INTL = new Set(['US', 'EC', 'PR', 'GU', 'VI', 'AS', 'MP', 'UM', 'FM', 'MH', 'PW']);
+const INTL_SKIP_RATE_INDICATORS = new Set(['E4', 'E6', 'E7', 'FA', 'FB', 'FE', 'FP', 'FS', 'PL', 'EP', 'HA', 'HB', 'HE', 'HL', 'HP', 'HS']);
+const INTL_SKIP_PROCESSING = new Set(['LETTERS', 'CARDS', 'FLATS']);
+
+function intlCountryOk(cc) {
+  return typeof cc === 'string' && /^[A-Z]{2}$/.test(cc) && !INTL_NOT_INTL.has(cc);
+}
+function intlBasePackage(shippingCfg) {
+  const p = (shippingCfg && shippingCfg.uspsDefaultPackage) || {};
+  const pos = (v, d) => { const n = Number(v); return Number.isFinite(n) && n > 0 && n < 1000 ? n : d; };
+  return {
+    weightOz: pos(p.weightOz, INTL_BASE_PACKAGE_FALLBACK.weightOz),
+    lengthIn: pos(p.lengthIn, INTL_BASE_PACKAGE_FALLBACK.lengthIn),
+    widthIn: pos(p.widthIn, INTL_BASE_PACKAGE_FALLBACK.widthIn),
+    heightIn: pos(p.heightIn, INTL_BASE_PACKAGE_FALLBACK.heightIn),
+  };
+}
+function intlPackageFor(pieces, base) {
+  const n = Math.min(INTL_MAX_PIECES, Math.max(1, Math.floor(pieces) || 1));
+  return {
+    weightOz: Math.round((base.weightOz + (n - 1) * INTL_EXTRA_OZ_PER_PIECE) * 100) / 100,
+    lengthIn: base.lengthIn,
+    widthIn: base.widthIn,
+    heightIn: base.heightIn + Math.floor((n - 1) / INTL_PIECES_PER_EXTRA_INCH),
+  };
+}
+function intlTodayEt() {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+}
+// Lee la respuesta de /base-rates-list/search (InternationalRateListQueryResult): la opción más
+// barata de cada servicio permitido. Solo campos del spec (rateOptions[].totalBasePrice / rates[]).
+function intlParseRateList(d) {
+  const best = {};
+  const opts = (d && Array.isArray(d.rateOptions)) ? d.rateOptions : [];
+  for (const opt of opts) {
+    const rates = (opt && Array.isArray(opt.rates)) ? opt.rates : [];
+    if (!rates.length) continue;
+    const mc = String(rates[0].mailClass || '');
+    if (mc !== INTL_FC && mc !== INTL_PMI) continue;
+    if (rates.some(r => String(r.mailClass || '') !== mc
+      || INTL_SKIP_RATE_INDICATORS.has(String(r.rateIndicator || '').toUpperCase())
+      || String(r.destinationEntryFacilityType || '') === 'INTERNATIONAL_SERVICE_CENTER'
+      || INTL_SKIP_PROCESSING.has(String(r.processingCategory || '').toUpperCase()))) continue;
+    const price = Number(opt.totalBasePrice != null ? opt.totalBasePrice : rates.reduce((s, r) => s + (Number(r.price) || 0), 0));
+    const cents = Math.round(price * 100);
+    if (!Number.isFinite(cents) || cents <= 0 || cents > 100000) continue;
+    if (!best[mc] || cents < best[mc].cents) {
+      const r0 = rates[0];
+      best[mc] = {
+        mailClass: mc, cents,
+        rateIndicator: String(r0.rateIndicator || '').slice(0, 4),
+        processingCategory: String(r0.processingCategory || '').slice(0, 30),
+        zone: String(r0.zone || '').slice(0, 4),
+        productName: typeof r0.productName === 'string' ? r0.productName.slice(0, 120) : '',
+        productDefinition: typeof r0.productDefinition === 'string' ? r0.productDefinition.slice(0, 240) : '',
+      };
+    }
+  }
+  return Object.values(best);
+}
+async function intlFetchOptions(env, cc, pkg) {
+  const key = `intlrate:v1:${cc}:${pkg.weightOz}:${pkg.lengthIn}x${pkg.widthIn}x${pkg.heightIn}`;
+  if (env.CACUSA_KV) {
+    const raw = await env.CACUSA_KV.get(key);
+    if (raw) { try { const c = JSON.parse(raw); if (c && Array.isArray(c.options)) return { options: c.options, cached: true, at: c.at }; } catch (_) {} }
+  }
+  if (!(await rateLimit(env, 'uspsintl', 'global', INTL_USPS_DAILY_BUDGET, 86400))) throw uspsError('Tope diario propio de cotizaciones internacionales alcanzado', 429);
+  let fromZip = '';
+  try { fromZip = String(JSON.parse(env.USPS_FROM_ADDRESS || '{}').ZIPCode || '').trim().split('-')[0]; } catch (_) {}
+  if (!/^\d{5}$/.test(fromZip)) throw new Error('USPS_FROM_ADDRESS no tiene un ZIP válido');
+  const query = {
+    originZIPCode: fromZip,
+    destinationCountryCode: cc,
+    weight: Math.round((pkg.weightOz / 16) * 10000) / 10000,
+    length: pkg.lengthIn, width: pkg.widthIn, height: pkg.heightIn,
+    mailClass: 'ALL',
+    priceType: 'COMMERCIAL',
+    mailingDate: intlTodayEt(),
+  };
+  const d = await uspsWithTokens(env, false, async (token) => {
+    const r = await fetch(`${uspsBaseUrl()}${INTL_PRICES_PATH}`, {
+      method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify(query),
+    });
+    const text = await r.text();
+    if (!r.ok) throw uspsError(`USPS precios internacionales (${r.status}): ${text.slice(0, 300)}`, r.status);
+    try { return JSON.parse(text); } catch (_) { throw uspsError('USPS precios internacionales: respuesta no es JSON', 502); }
+  }, 'intl-precio');
+  const options = intlParseRateList(d);
+  const at = new Date().toISOString();
+  if (env.CACUSA_KV) {
+    await env.CACUSA_KV.put(key, JSON.stringify({ at, options }), { expirationTtl: INTL_QUOTE_CACHE_TTL }).catch(e => console.error('intlrate put:', e.message));
+  }
+  return { options, cached: false, at };
+}
+function intlChooseService(options, pkg, valueCents) {
+  const fcOk = pkg.weightOz <= INTL_FC_MAX_WEIGHT_OZ && valueCents <= INTL_FC_MAX_VALUE_CENTS;
+  const cands = (options || []).filter(o => o && (o.mailClass === INTL_PMI || (o.mailClass === INTL_FC && fcOk)) && Number.isInteger(o.cents) && o.cents > 0);
+  if (!cands.length) return null;
+  cands.sort((a, b) => (a.cents - b.cents) || (a.mailClass === INTL_FC ? -1 : 1));
+  return cands[0];
+}
+// Cotización completa. Devuelve { ok:true, ... } o { ok:false, code } (nunca lanza).
+async function intlShipQuote(env, { country, pieces, valueCents }) {
+  const cc = String(country || '').toUpperCase();
+  if (!intlCountryOk(cc)) return { ok: false, code: 'COUNTRY' };
+  const n = Number(pieces), v = Number(valueCents);
+  if (!Number.isInteger(n) || n < 1 || n > INTL_MAX_PIECES) return { ok: false, code: 'PIECES' };
+  if (!Number.isInteger(v) || v < 0 || v > INTL_MAX_VALUE_CENTS) return { ok: false, code: 'VALUE' };
+  const catalog = await fetchCatalogForOrderValidation();
+  if (!catalog) return { ok: false, code: 'CATALOG' };
+  const pkg = intlPackageFor(n, intlBasePackage(catalog.shipping));
+  let got;
+  try { got = await intlFetchOptions(env, cc, pkg); }
+  catch (e) { console.error('intl-ship-quote USPS:', String(e && e.message || e).slice(0, 300)); return { ok: false, code: (e && e.status === 429) ? 'BUSY' : 'USPS' }; }
+  const best = intlChooseService(got.options, pkg, v);
+  if (!best) return { ok: false, code: 'NO_SERVICE' };
+  return {
+    ok: true, estimated: true, country: cc,
+    mailClass: best.mailClass, service: INTL_SERVICE_NAMES[best.mailClass],
+    cents: best.cents, amount: +(best.cents / 100).toFixed(2),
+    package: pkg, pieces: n, firstClassAllowed: pkg.weightOz <= INTL_FC_MAX_WEIGHT_OZ && v <= INTL_FC_MAX_VALUE_CENTS,
+    productDefinition: best.productDefinition || '', quotedAt: got.at || null, cached: !!got.cached,
+  };
+}
+async function handleIntlShipQuote(body, env, origin, request, internal) {
+  if (!internal && !(await rateLimit(env, 'intlquote', clientIp(request), INTL_PUBLIC_RL.max, INTL_PUBLIC_RL.windowSec))) {
+    return jsonResp({ ok: false, code: 'RATE' }, 429, origin);
+  }
+  const q = await intlShipQuote(env, { country: body && body.country, pieces: body && body.pieces, valueCents: body && body.valueCents });
+  if (!q.ok) return ok({ ok: false, code: q.code }, origin);
+  // A la tienda solo lo que muestra; cacusa-square recibe además el paquete (va al pedido).
+  const pub = { ok: true, estimated: true, country: q.country, mailClass: q.mailClass, service: q.service, cents: q.cents, amount: q.amount, productDefinition: q.productDefinition };
+  return ok(internal ? { ...pub, package: q.package, pieces: q.pieces, quotedAt: q.quotedAt, cached: q.cached } : pub, origin);
+}
+// Lo que se guarda en el pedido (solo camino trusted, desde cacusa-square): lo mínimo para que
+// Robin haga la guía en Click-N-Ship. Nunca datos que no vengan del servidor.
+function intlShipInfoForOrder(v) {
+  if (!v || typeof v !== 'object') return undefined;
+  const mc = v.mailClass === INTL_FC || v.mailClass === INTL_PMI ? v.mailClass : null;
+  if (!mc) return undefined;
+  const num = (x, max) => { const n = Number(x); return Number.isFinite(n) && n >= 0 && n <= max ? n : 0; };
+  const p = (v.package && typeof v.package === 'object') ? v.package : {};
+  return {
+    mailClass: mc,
+    servicio: INTL_SERVICE_NAMES[mc],
+    pais: /^[A-Z]{2}$/.test(String(v.country || '')) ? String(v.country) : '',
+    cotizado: Math.round(num(v.amount, 1000) * 100) / 100,
+    pesoOz: num(p.weightOz, 2000),
+    medidasIn: [num(p.lengthIn, 200), num(p.widthIn, 200), num(p.heightIn, 200)],
+    piezas: Math.floor(num(v.pieces, INTL_MAX_PIECES)),
+    estimado: true,
+    cotizadoAt: typeof v.quotedAt === 'string' ? v.quotedAt.slice(0, 30) : undefined,
+  };
+}
+// ═══ fin envío internacional ══════════════════════════════════════════════════════════════
 
 // ── Token (HMAC-SHA256) ────────────────────────────────────────────────────────
 async function hmac(data, secret) {
