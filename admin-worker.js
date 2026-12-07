@@ -496,7 +496,8 @@ export default {
       if (path.endsWith('/usps/rate-check')) return await handleUspsRateCheck(body, env, allowOrigin);
       if (path.endsWith('/usps/prod-payment-check')) return await handleUspsProdPaymentCheck(env, allowOrigin);
       if (path.endsWith('/order/label'))    return await handleOrderLabelGet(body, env, allowOrigin);
-      if (path.endsWith('/usps/schedule-pickup')) return await handleUspsSchedulePickup(body, env, allowOrigin, ctx);
+      if (path.endsWith('/usps/schedule-pickup')) return await handleUspsSchedulePickup(body, env, allowOrigin, ctx, session);
+      if (path.endsWith('/order/entrega-undo')) return await handleEntregaUndo(body, env, allowOrigin, session, ctx);
       if (path.endsWith('/order/usps-notify')) return await handleUspsNotifyRetry(body, env, allowOrigin, ctx);
       if (path.endsWith('/order/usps-status')) return await handleUspsStatus(body, env, allowOrigin);
       if (path.endsWith('/order/cns-export')) return await handleCnsExport(body, env, allowOrigin);
@@ -6912,7 +6913,7 @@ function uspsPickupContact(fromAddress) {
   if (cell.length !== 10) throw new Error('USPS_FROM_ADDRESS.phone debe tener 10 dígitos para pedir la recolección');
   return [{ cellNumber: cell }];
 }
-async function uspsSchedulePickup(env, oauthToken, { fromAddress, packageCount, estimatedWeight, pickupDate }) {
+async function uspsSchedulePickup(env, oauthToken, { fromAddress, packageCount, estimatedWeight, pickupDate, ubicacion, instrucciones }) {
   const r = await fetch(`${uspsBaseUrl(env)}/pickup/v3/carrier-pickup`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${oauthToken}`, 'Content-Type': 'application/json' },
@@ -6932,7 +6933,10 @@ async function uspsSchedulePickup(env, oauthToken, { fromAddress, packageCount, 
       },
       packages: [{ packageType: 'USPS_GROUND_ADVANTAGE', packageCount }],
       estimatedWeight,
-      pickupLocation: { packageLocation: 'KNOCK_ON_DOOR' },
+      // Valores del enum del spec verificado; specialInstructions solo con OTHER (obligatorio ahí).
+      pickupLocation: ubicacion === 'OTHER'
+        ? { packageLocation: 'OTHER', specialInstructions: instrucciones }
+        : { packageLocation: ubicacion || 'KNOCK_ON_DOOR' },
       // Si el día pedido ya no tiene servicio (cutoff 2am CT, domingo, feriado), USPS
       // reprograma solo al próximo día hábil en vez de rechazar — evita tener que
       // calcular el cutoff de zona horaria a mano acá.
@@ -7104,28 +7108,122 @@ async function handleUspsStatus(body, env, origin) {
 function easternDate(d = new Date()) {
   return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit' }).format(d);
 }
-// 21 oct (pickup-2): funciona con las guías de Click-N-Ship. Cuenta los pedidos no cancelados
-// que hoy (hora del Este) quedaron con un tracking de USPS — pegado a mano (uspsTrackingAt) o
-// de una guía de la API (labelGeneratedAt). Pedir recolección es gratis: ya no depende de
-// USPS_ENV. `preview: true` devuelve el conteo sin llamar a USPS. pickup-3 (21 oct): solo
-// cuenta pedidos del panel (tienda web + manuales, incluidas cajas de Lovers); no se acepta una
-// cantidad escrita a mano (decisión del usuario).
-async function handleUspsSchedulePickup(body, env, origin, ctx) {
-  if (!env.CACUSA_KV) return err('KV no configurado en el Worker', 500, origin);
-  const today = easternDate();
-  const kvKey = `uspspickup:${today}`;
-  const existingRaw = await env.CACUSA_KV.get(kvKey);
-  if (existingRaw) {
-    let existing;
-    try { existing = JSON.parse(existingRaw); } catch { existing = null; }
-    if (existing) return ok({ ok: true, alreadyRequested: true, ...existing }, origin);
+// ── Recolección: próxima fecha disponible o "lo llevo yo" (8 dic) ──────────────────────────────
+// Robin elige entre (a) pedir la recolección a USPS — se pide con pickupDate = hoy y
+// nextAvailablePickup:true, y USPS asigna la PRÓXIMA fecha con servicio — o (b) llevarlo él al
+// correo (no se llama a USPS). En ambos casos cada pedido incluido queda con `entrega`
+// ({tipo:'recoleccion'|'llevo', fecha, confirmacion?, por, at}) para que no vuelva a entrar en otra
+// lista. La fecha ESTIMADA (preview) es solo una estimación: la final la confirma USPS.
+// Corte: 2:00 a. m. hora del Centro; domingos y feriados federales de USPS no hay servicio.
+// Feriados federales USPS 2026-2027 (los que caen en sábado se cuentan también el viernes
+// anterior: es una estimación prudente, la fecha real la da USPS). Verificar contra el calendario
+// oficial de USPS si se alarga la lista.
+const USPS_HOLIDAYS = new Set([
+  '2026-01-01', '2026-01-19', '2026-02-16', '2026-05-25', '2026-06-19', '2026-07-03', '2026-07-04',
+  '2026-09-07', '2026-10-12', '2026-11-11', '2026-11-26', '2026-12-25',
+  '2027-01-01', '2027-01-18', '2027-02-15', '2027-05-31', '2027-06-18', '2027-06-19', '2027-07-05',
+  '2027-09-06', '2027-10-11', '2027-11-11', '2027-11-25', '2027-12-24', '2027-12-25',
+  '2028-01-01',
+]);
+function ymdAdd(ymd, days) {
+  const [y, m, d] = ymd.split('-').map(Number);
+  return new Date(Date.UTC(y, m - 1, d + days)).toISOString().slice(0, 10);
+}
+function ymdIsServiceDay(ymd) {
+  const [y, m, d] = ymd.split('-').map(Number);
+  return new Date(Date.UTC(y, m - 1, d)).getUTCDay() !== 0 && !USPS_HOLIDAYS.has(ymd);
+}
+function nextServiceDayFrom(ymd) { let d = ymd, n = 0; while (!ymdIsServiceDay(d) && n++ < 14) d = ymdAdd(d, 1); return d; }
+function prevServiceDayBefore(ymd) { let d = ymdAdd(ymd, -1), n = 0; while (!ymdIsServiceDay(d) && n++ < 14) d = ymdAdd(d, -1); return d; }
+// Fecha estimada de la próxima recolección: antes de las 2:00 a. m. (Centro) hoy todavía cuenta;
+// después, el siguiente día con servicio.
+function estimatePickupDate(now = new Date()) {
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Chicago', hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit' }).formatToParts(now).map(x => [x.type, x.value]));
+  const chicagoDate = `${p.year}-${p.month}-${p.day}`;
+  return nextServiceDayFrom(Number(p.hour) < 2 ? chicagoDate : ymdAdd(chicagoDate, 1));
+}
+const PICKUP_STORE_TTL = 14 * 86400;
+// Dónde recoge el cartero: lista blanca = enum de packageLocation del spec verificado (21 sep).
+const PICKUP_LOCATIONS = new Set(['FRONT_DOOR', 'BACK_DOOR', 'SIDE_DOOR', 'KNOCK_ON_DOOR', 'MAIL_ROOM', 'OFFICE', 'PORCH', 'RECEPTION', 'MAILBOX', 'OTHER']);
+const PICKUP_CFG_KEY = 'uspspickupcfg';
+async function pickupCfgGet(env) {
+  try {
+    const c = JSON.parse(await env.CACUSA_KV.get(PICKUP_CFG_KEY) || 'null');
+    if (c && PICKUP_LOCATIONS.has(c.ubicacion)) return { ubicacion: c.ubicacion, instrucciones: String(c.instrucciones || '').slice(0, 100) };
+  } catch (_) {}
+  return { ubicacion: 'KNOCK_ON_DOOR', instrucciones: '' };
+}
+const ymdOf = v => { const s = String(v || '').slice(0, 10); return /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : ''; };
+function orderPickupName(o) { return [o.cliente && o.cliente.nombre, o.cliente && o.cliente.apellido].filter(Boolean).join(' ').trim() || `#${o.id}`; }
+// Pedidos que entran: tracking de USPS agregado el día de servicio anterior o después (así un
+// paquete del sábado entra en la recolección del lunes), sin cancelar/archivar/entregar y sin una
+// gestión de entrega ya registrada.
+function pickupEligible(orders, today) {
+  const since = prevServiceDayBefore(today);
+  const inRange = v => { if (!v) return false; const d = new Date(v); if (Number.isNaN(d.getTime())) return false; const e = easternDate(d); return e >= since && e <= today; };
+  return orders.filter(o => o && o.estado !== 'Cancelado' && o.estado !== 'Entregado' && !o.archivado && !o.entrega
+    && orderHasUspsTracking(o) && (inRange(o.uspsTrackingAt) || inRange(o.labelGeneratedAt)));
+}
+// Recolección ya pedida que cubre la fecha estimada o una posterior (así no se pide dos veces).
+async function pickupExisting(env, today, estimada) {
+  const keys = []; for (let i = 0; i <= 14; i++) keys.push(`uspspickup:${ymdAdd(today, i)}`);
+  const vals = await kvGetMany(env, keys);
+  let best = null;
+  for (const raw of vals.values()) {
+    if (!raw) continue;
+    let v; try { v = JSON.parse(raw); } catch { continue; }
+    if (v && v.pickupDate && v.pickupDate >= estimada && (!best || v.pickupDate > best.pickupDate)) best = v;
   }
+  return best;
+}
+// Marca `entrega` en cada pedido (relee el pedido y revalida antes de escribir). Devuelve cuántos.
+async function markEntrega(env, ids, entrega, session, ctx) {
+  let n = 0;
+  for (const id of ids) {
+    try {
+      const o = await orderGet(env, id);
+      if (!o || o.entrega || o.estado === 'Cancelado' || o.archivado) continue;
+      const now = new Date().toISOString();
+      o.entrega = { ...entrega, por: session.user, at: now };
+      o.updatedAt = now; o.updatedBy = session.user;
+      await env.CACUSA_KV.put(orderKey(id), JSON.stringify(o));
+      n++;
+    } catch (e) { console.error('no se pudo marcar la entrega del pedido:', e.message); }
+  }
+  if (n && ctx) ctx.waitUntil(refreshOrdersCache(env).catch(() => {}));
+  return n;
+}
+// POST /order/entrega-undo { id, baseUpdatedAt? } — quita SOLO la marca (no cancela nada en USPS).
+async function handleEntregaUndo(body, env, origin, session, ctx) {
+  if (!env.CACUSA_KV) return err('KV no configurado en el Worker', 500, origin);
+  if (body.id == null) return err('Falta id', 400, origin);
+  const order = await orderGet(env, body.id);
+  if (!order) return err('Pedido no encontrado', 404, origin);
+  if (Object.prototype.hasOwnProperty.call(body, 'baseUpdatedAt')) {
+    const base = body.baseUpdatedAt == null || body.baseUpdatedAt === '' ? null : String(body.baseUpdatedAt);
+    if ((order.updatedAt || null) !== base) return orderConflict(order, origin);
+  }
+  if (!order.entrega) return ok({ ok: true, order: orderForPanel(order) }, origin);
+  delete order.entrega;
+  order.updatedAt = new Date().toISOString(); order.updatedBy = session.user;
+  await env.CACUSA_KV.put(orderKey(order.id), JSON.stringify(order));
+  if (ctx) ctx.waitUntil(refreshOrdersCache(env).catch(() => {}));
+  return ok({ ok: true, order: orderForPanel(order) }, origin);
+}
 
+// Cuerpo: { preview?: true, dia?: 'hoy' (próxima fecha disponible, por defecto) | 'llevo' }.
+async function handleUspsSchedulePickup(body, env, origin, ctx, session) {
+  if (!env.CACUSA_KV) return err('KV no configurado en el Worker', 500, origin);
+  session = session || { user: 'panel' };
+  const dia = body.dia == null || body.dia === '' ? 'hoy' : String(body.dia);
+  if (dia !== 'hoy' && dia !== 'llevo') return err('Opción inválida: usa "hoy" (próxima fecha disponible) o "llevo".', 400, origin);
+  const today = easternDate();
+  const estimada = estimatePickupDate();
   const orders = await listAllOrders(env);
-  const isToday = v => { if (!v) return false; const d = new Date(v); return !Number.isNaN(d.getTime()) && easternDate(d) === today; };
-  const todays = orders.filter(o => o && o.estado !== 'Cancelado' && !o.archivado && orderHasUspsTracking(o) && (isToday(o.uspsTrackingAt) || isToday(o.labelGeneratedAt)));
-  const detected = todays.length;
-  const clientas = todays.map(o => [o.cliente && o.cliente.nombre, o.cliente && o.cliente.apellido].filter(Boolean).join(' ').trim() || `#${o.id}`).slice(0, 50);
+  const elegibles = pickupEligible(orders, today);
+  const detected = elegibles.length;
+  const clientas = elegibles.map(orderPickupName).slice(0, 50);
+
   if (body.preview === true) {
     // 8 dic: la vista previa muestra la dirección donde pasará el cartero (la de USPS_FROM_ADDRESS),
     // solo calle, ciudad, estado y ZIP (sin nombre ni teléfono), para que Robin la confirme antes de pedir.
@@ -7134,33 +7232,62 @@ async function handleUspsSchedulePickup(body, env, origin, ctx) {
       const f = JSON.parse(env.USPS_FROM_ADDRESS || '{}');
       desde = [f.streetAddress, f.secondaryAddress, [f.city, f.state].filter(Boolean).join(', '), f.ZIPCode].filter(Boolean).join(' · ').slice(0, 160);
     } catch (_) {}
-    return ok({ ok: true, preview: true, date: today, detected, clientas, desde }, origin);
+    const ex = await pickupExisting(env, today, estimada);
+    const existente = ex ? { pickupDate: ex.pickupDate, confirmationNumber: ex.confirmationNumber, packageCount: ex.packageCount } : null;
+    const cfg = await pickupCfgGet(env);
+    return ok({ ok: true, preview: true, date: today, detected, clientas, desde, ubicacion: cfg.ubicacion, instrucciones: cfg.instrucciones, fechaEstimada: estimada, corte: '2:00 a. m. hora del Centro', existente }, origin);
   }
 
-  const packageCount = detected;
-  if (!packageCount) {
-    return err('No hay pedidos de hoy con tracking de USPS en el panel (pega el tracking en los pedidos primero).', 400, origin);
+  if (!detected) {
+    return err('No hay pedidos nuevos con tracking de USPS para entregar (pega el tracking en los pedidos primero, o ya tienen su recogida/entrega marcada).', 400, origin);
+  }
+  const ids = elegibles.map(o => o.id);
+
+  if (dia === 'llevo') {
+    const marcados = await markEntrega(env, ids, { tipo: 'llevo', fecha: today }, session, ctx);
+    return ok({ ok: true, dia: 'llevo', fecha: today, packageCount: detected, marcados }, origin);
+  }
+
+  // dia === 'hoy': pedir la recolección a USPS (próxima fecha disponible).
+  const existing = await pickupExisting(env, today, estimada);
+  if (existing) return ok({ ok: true, alreadyRequested: true, confirmationNumber: existing.confirmationNumber, pickupDate: existing.pickupDate, packageCount: existing.packageCount, fechaEstimada: estimada }, origin);
+
+  // Dónde recoge el cartero: la elegida, o la guardada, o KNOCK_ON_DOOR.
+  const saved = await pickupCfgGet(env);
+  const ubicacion = body.ubicacion == null || body.ubicacion === '' ? saved.ubicacion : String(body.ubicacion);
+  if (!PICKUP_LOCATIONS.has(ubicacion)) return err('Ubicación de recogida inválida.', 400, origin);
+  let instrucciones = '';
+  if (ubicacion === 'OTHER') {
+    instrucciones = String(body.instrucciones != null ? body.instrucciones : saved.instrucciones).replace(/[\r\n\t]+/g, ' ').trim();
+    if (!instrucciones) return err('Con "Otro" escribe las instrucciones para el cartero.', 400, origin);
+    if (instrucciones.length > 100) return err('Las instrucciones para el cartero admiten máximo 100 caracteres.', 400, origin);
   }
   // Libras enteras (el ejemplo oficial de USPS usa enteros), mínimo 1.
-  const estimatedWeight = Math.max(1, Math.ceil(todays.reduce((sum, o) => sum + (Number(o.labelWeightOz) || 4), 0) / 16));
-
+  const estimatedWeight = Math.max(1, Math.ceil(elegibles.reduce((sum, o) => sum + (Number(o.labelWeightOz) || 4), 0) / 16));
   if (!env.USPS_FROM_ADDRESS) return err('USPS_FROM_ADDRESS no configurado', 500, origin);
   let fromAddress;
   try { fromAddress = JSON.parse(env.USPS_FROM_ADDRESS); }
   catch { return err('USPS_FROM_ADDRESS no es JSON válido', 500, origin); }
 
   // Candado corto: 2 toques casi simultáneos no piden 2 recolecciones reales.
-  const lockKey = `uspspickuplock:${today}`;
-  if (await env.CACUSA_KV.get(lockKey)) return err('La recolección de hoy se está pidiendo en este momento. Espera unos segundos y vuelve a tocar.', 409, origin);
+  const lockKey = 'uspspickuplock:next';
+  if (await env.CACUSA_KV.get(lockKey)) return err('La recolección se está pidiendo en este momento. Espera unos segundos y vuelve a tocar.', 409, origin);
   await env.CACUSA_KV.put(lockKey, '1', { expirationTtl: 120 });
   try {
     const pickup = await uspsWithTokens(env, false, (oauthToken) =>
-      uspsSchedulePickup(env, oauthToken, { fromAddress, packageCount, estimatedWeight, pickupDate: today }), 'recolección');
-    const result = { confirmationNumber: pickup.confirmationNumber, pickupDate: pickup.pickupDate || today, packageCount };
-    // Si USPS ya confirmó, no se devuelve error aunque falle guardar la confirmación.
-    try { await env.CACUSA_KV.put(kvKey, JSON.stringify(result), { expirationTtl: 172800 }); } catch (e) { console.error('no se guardó la confirmación de recolección:', e.message); }
+      uspsSchedulePickup(env, oauthToken, { fromAddress, packageCount: detected, estimatedWeight, pickupDate: today, ubicacion, instrucciones }), 'recolección');
+    const real = ymdOf(pickup.pickupDate);
+    const pickupDate = real || estimada;
+    const result = { confirmationNumber: pickup.confirmationNumber, pickupDate, packageCount: detected };
+    // Si USPS ya confirmó, no se devuelve error aunque falle guardar la confirmación o las marcas.
+    try { await env.CACUSA_KV.put(`uspspickup:${pickupDate}`, JSON.stringify(result), { expirationTtl: PICKUP_STORE_TTL }); } catch (e) { console.error('no se guardó la confirmación de recolección:', e.message); }
     await env.CACUSA_KV.delete(lockKey).catch(() => {});
-    return ok({ ok: true, alreadyRequested: false, version: 'pickup-3', ...result }, origin);
+    // La última elección que USPS aceptó queda como predeterminada (solo ubicación + instrucciones).
+    try { await env.CACUSA_KV.put(PICKUP_CFG_KEY, JSON.stringify({ ubicacion, instrucciones })); } catch (e) { console.error('no se guardó la ubicación predeterminada:', e.message); }
+    let marcados = 0;
+    try { marcados = await markEntrega(env, ids, { tipo: 'recoleccion', fecha: pickupDate, confirmacion: String(pickup.confirmationNumber || '').slice(0, 60), ubicacion, ...(ubicacion === 'OTHER' ? { instrucciones } : {}) }, session, ctx); }
+    catch (e) { console.error('no se marcaron los pedidos de la recolección:', e.message); }
+    return ok({ ok: true, alreadyRequested: false, version: 'pickup-4', ...result, fechaEstimada: estimada, fechaDeUsps: !!real, ubicacion, marcados }, origin);
   } catch (e) {
     await env.CACUSA_KV.delete(lockKey).catch(() => {});
     console.error('USPS schedule pickup falló:', e.message);
