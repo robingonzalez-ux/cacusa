@@ -309,7 +309,7 @@
         "servientregaOtherCityRate": "$5.25 – $6.30",
         "servientregaNote": "Una vez despachado, tu pedido llega en 1–2 días hábiles (el mismo día dentro de la misma ciudad si sale temprano). Los envíos del sábado se entregan el lunes.",
         "uspsTime": "2–5 días hábiles",
-        "otrosPaisesBody": "¿Nos escribes desde otro país? Contáctanos por WhatsApp y te confirmamos disponibilidad, tiempo y costo exacto de envío a tu ubicación."
+        "otrosPaisesBody": "¿Nos escribes desde otro país? Enviamos desde Florida con USPS. El costo de envío es variable: lo ves calculado en el checkout según el destino y el peso, y es un estimado que puede cambiar según la fecha de envío; si cambia, te contactamos antes de enviar. Si prefieres, escríbenos por WhatsApp."
       },
       "devoluciones": {
         "intro": "En CACUSA by Taitus revisamos cada joya a mano antes de enviarla. Si tu pieza llega con un defecto de fabricación, la reparamos o reemplazamos sin costo si nos escribes dentro de las primeras 48 horas desde la entrega. No aceptamos devoluciones ni cambios por otros motivos, como gusto, talla o cambio de opinión.",
@@ -331,7 +331,7 @@
         "intro": "Here's what shipping costs, how long it takes and how to track your jewelry. In-stock pieces ship within a few days; personalized pieces are handcrafted for you before they ship.",
         "servientregaNote": "Once shipped, your order arrives in 1–2 business days (same day within the same city if it ships early). Saturday shipments are delivered on Monday.",
         "uspsTime": "2–5 business days",
-        "otrosPaisesBody": "Writing to us from another country? Contact us on WhatsApp and we'll confirm availability, time and the exact shipping cost to your location."
+        "otrosPaisesBody": "Writing to us from another country? We ship from Florida with USPS. Shipping cost is variable: you'll see it calculated at checkout based on destination and weight, and it is an estimate that may change depending on the shipping date; if it changes, we'll contact you before shipping. If you prefer, message us on WhatsApp."
       },
       "devoluciones": {
         "intro": "At CACUSA by Taitus we check every piece by hand before shipping it. If your piece arrives with a manufacturing defect, we will repair or replace it at no cost if you message us within the first 48 hours after delivery. We do not accept returns or exchanges for other reasons, such as taste, size or a change of mind.",
@@ -632,7 +632,7 @@
         "envios.usaBody": "For customers in the USA, we ship with USPS Ground Advantage.",
         "envios.usaRate": "Rate",
         "envios.otrosH2": "Other countries",
-        "envios.disc": "* Delivery times are carrier estimates and are counted in business days from dispatch. The shipping rate is flat: it does not change with weight or city.",
+        "envios.disc": "* Delivery times are carrier estimates and are counted in business days from dispatch. The rate is flat for Ecuador and the United States: it does not change with weight or city. For other countries shipping is variable: it is calculated at checkout based on destination and weight, and it is an estimate.",
         "envios.trackH2": "Tracking your order",
         "envios.trackBody": "When we ship your order, you receive the tracking number by email so you always know where your jewelry is. In the United States that email is sent automatically, with a direct USPS tracking link.",
         "envios.contact": "Have questions about your shipment? We're here to help.",
