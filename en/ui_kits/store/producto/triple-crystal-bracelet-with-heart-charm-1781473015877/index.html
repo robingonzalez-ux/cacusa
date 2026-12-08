@@ -110,7 +110,7 @@
        original; si falla la original, se ve el degradado de marca. Un solo listener en captura,
        sin onerror en línea, registrado antes de que se pinte ninguna <img>. -->
   <script>(function(){if(window.__cacusaImgFb)return;window.__cacusaImgFb=1;document.addEventListener('error',function(e){var i=e.target;if(!i||i.tagName!=='IMG')return;var o=i.getAttribute('data-src-orig');if(o){i.removeAttribute('data-src-orig');i.removeAttribute('srcset');i.removeAttribute('sizes');i.src=o;return;}var g=i.getAttribute('data-grad');if(g!==null){i.removeAttribute('data-grad');i.style.display='none';if(i.parentElement)i.parentElement.style.background=g||'var(--grad)';}},true);})();</script>
-  <link rel="stylesheet" href="/ui_kits/store/styles.css?v=bd5111ec6d">
+  <link rel="stylesheet" href="/ui_kits/store/styles.css?v=7c988d030a">
 <!-- STATIC_PRODUCT_SCHEMA:START -->
 <!-- Generado automáticamente — no editar a mano, ver .github/workflows/product-schema.yml -->
 <script type="application/ld+json" id="ld-product">{"@context":"https://schema.org","@graph":[{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"CACUSA","item":"https://cacusabytaitus.com/en/"},{"@type":"ListItem","position":2,"name":"Store","item":"https://cacusabytaitus.com/en/ui_kits/store/"},{"@type":"ListItem","position":3,"name":"Bracelets","item":"https://cacusabytaitus.com/en/ui_kits/store/categoria/pulseras/"},{"@type":"ListItem","position":4,"name":"Triple Crystal Bracelet with Heart Charm","item":"https://cacusabytaitus.com/en/ui_kits/store/producto/triple-crystal-bracelet-with-heart-charm-1781473015877/"}]},{"@type":"Product","name":"Triple Crystal Bracelet with Heart Charm","description":"Tricolor crystal bracelet with heart charm","url":"https://cacusabytaitus.com/en/ui_kits/store/producto/triple-crystal-bracelet-with-heart-charm-1781473015877/","sku":"1781473015877","brand":{"@type":"Brand","name":"CACUSA by Taitus"},"offers":{"@type":"Offer","priceCurrency":"USD","price":"26","validFrom":"2026-06-14","priceValidUntil":"2027-12-31","itemCondition":"https://schema.org/NewCondition","availability":"https://schema.org/InStock","url":"https://cacusabytaitus.com/en/ui_kits/store/producto/triple-crystal-bracelet-with-heart-charm-1781473015877/","seller":{"@type":"Organization","@id":"https://cacusabytaitus.com/#organization","name":"CACUSA by Taitus"},"shippingDetails":[{"@type":"OfferShippingDetails","shippingRate":{"@type":"MonetaryAmount","value":"10.00","currency":"USD"},"shippingDestination":{"@type":"DefinedRegion","addressCountry":"EC"},"deliveryTime":{"@type":"ShippingDeliveryTime","handlingTime":{"@type":"QuantitativeValue","minValue":5,"maxValue":10,"unitCode":"DAY"},"transitTime":{"@type":"QuantitativeValue","minValue":1,"maxValue":2,"unitCode":"DAY"}}},{"@type":"OfferShippingDetails","shippingRate":{"@type":"MonetaryAmount","value":"10.00","currency":"USD"},"shippingDestination":{"@type":"DefinedRegion","addressCountry":"US"},"deliveryTime":{"@type":"ShippingDeliveryTime","handlingTime":{"@type":"QuantitativeValue","minValue":5,"maxValue":10,"unitCode":"DAY"},"transitTime":{"@type":"QuantitativeValue","minValue":2,"maxValue":5,"unitCode":"DAY"}}}],"hasMerchantReturnPolicy":{"@type":"MerchantReturnPolicy","applicableCountry":["EC","US"],"returnPolicyCategory":"https://schema.org/MerchantReturnFiniteReturnWindow","merchantReturnDays":2,"returnMethod":"https://schema.org/ReturnByMail","returnFees":"https://schema.org/FreeReturn","refundType":"https://schema.org/ExchangeRefund","merchantReturnLink":"https://cacusabytaitus.com/devoluciones.html"}},"image":["https://cacusabytaitus.com/ui_kits/store/images/1781472974038_image_jpg.webp"],"material":"Baño de oro 18k"}]}</script>
@@ -514,7 +514,13 @@
             <option value="OTHER">Other</option>
           </select>
         </div>
-        <div class="co-intl-note" id="coIntlNote" role="status" aria-live="polite" hidden><span class="t-es">Para Colombia, Perú, México y otros países, el envío se cotiza por WhatsApp: te confirmamos disponibilidad, tiempo y costo exacto antes de pagar. En este paso no se cobra envío.</span><span class="t-en">For Colombia, Peru, Mexico and other countries, shipping is quoted on WhatsApp: we confirm availability, delivery time and the exact cost before you pay. No shipping is charged at this step.</span> <a class="co-intl-wa" href="https://wa.me/17867375336" target="_blank" rel="noopener"><span class="t-es">Escríbenos por WhatsApp</span><span class="t-en">Message us on WhatsApp</span></a></div>
+        <div class="co-field" id="coPaisOtroWrap" hidden>
+          <label class="co-label" for="coPaisOtro"><span class="t-es">País de destino</span><span class="t-en">Destination country</span></label>
+          <select class="co-input" id="coPaisOtro" autocomplete="off">
+            <option value="">-- Choose your country --</option>
+          </select>
+        </div>
+        <div class="co-intl-note" id="coIntlNote" role="status" aria-live="polite" hidden><span class="t-es">Envío internacional con USPS: en el paso de pago ves el costo estimado y puedes pagar con tarjeta, o coordinar tu pedido por WhatsApp. El envío gratis desde $90 aplica solo en EE.UU.</span><span class="t-en">International shipping with USPS: in the payment step you see the estimated cost and can pay by card, or arrange your order on WhatsApp. Free shipping from $90 applies to the U.S. only.</span> <a class="co-intl-wa" href="https://wa.me/17867375336" target="_blank" rel="noopener"><span class="t-es">Escríbenos por WhatsApp</span><span class="t-en">Message us on WhatsApp</span></a></div>
         <div class="co-field" id="coEstadoWrap">
           <label class="co-label" for="coEstado"><span class="t-es">Estado</span><span class="t-en">State</span></label>
           <select class="co-input" id="coEstado" autocomplete="shipping address-level1">
@@ -550,6 +556,10 @@
         <div class="co-field" id="coZipWrap">
           <label class="co-label" for="coZip"><span class="t-es">Código ZIP</span><span class="t-en">ZIP Code</span></label>
           <input class="co-input" id="coZip" autocomplete="shipping postal-code" maxlength="5" inputmode="numeric">
+        </div>
+        <div class="co-row" id="coIntlAddrWrap" hidden>
+          <div class="co-field"><label class="co-label" for="coProvincia"><span class="t-es">Provincia / Estado (opcional)</span><span class="t-en">State / Province (optional)</span></label><input class="co-input" id="coProvincia" autocomplete="shipping address-level1" maxlength="50"></div>
+          <div class="co-field"><label class="co-label" for="coPostal"><span class="t-es">Código postal (opcional)</span><span class="t-en">Postal code (optional)</span></label><input class="co-input" id="coPostal" autocomplete="shipping postal-code" maxlength="20"></div>
         </div>
         <div class="co-field"><label class="co-label" for="coCiudad"><span class="t-es">Ciudad</span><span class="t-en">City</span></label><input class="co-input" placeholder="Miami" id="coCiudad" autocomplete="shipping address-level2" maxlength="50" required aria-required="true" aria-describedby="coCiudadErr"><div class="co-field-err" id="coCiudadErr"></div></div>
         <div class="co-field"><label class="co-label" for="coNotas"><span class="t-es">Notas adicionales (opcional)</span><span class="t-en">Additional notes (optional)</span></label><input class="co-input" placeholder="Color, size, special detail…" id="coNotas" maxlength="200" aria-describedby="coNotasCount"><div class="co-count" id="coNotasCount">0/200</div></div>
@@ -608,7 +618,7 @@
 
         <div class="co-error" id="coError" role="alert" aria-live="assertive"></div>
         <div class="co-intl-pay" id="coIntlPay" hidden>
-          <div class="co-intl-note"><span class="t-es">Tu envío se cotiza por WhatsApp. Envíanos el pedido y te confirmamos el costo de envío y el total final antes de pagar.</span><span class="t-en">Your shipping is quoted on WhatsApp. Send us your order and we'll confirm the shipping cost and the final total before you pay.</span></div>
+          <div class="co-intl-note"><span class="t-es">Ahora no pudimos calcular el envío internacional con USPS. Envíanos el pedido por WhatsApp y te confirmamos el costo de envío y el total final antes de pagar.</span><span class="t-en">We could not calculate international shipping with USPS right now. Send us your order on WhatsApp and we'll confirm the shipping cost and the final total before you pay.</span></div>
           <button type="button" class="co-intl-btn" id="coIntlBtn"><span class="t-es">Enviar pedido por WhatsApp</span><span class="t-en">Send order on WhatsApp</span></button>
         </div>
 
@@ -642,6 +652,7 @@
           <div class="co-line"><span>Subtotal</span><strong id="coSubtotal">$0</strong></div>
           <div class="co-line"><span><span class="t-es">Envío</span><span class="t-en">Shipping</span></span><strong id="coEnvio"><span class="t-es">Por calcular</span><span class="t-en">To be calculated</span></strong></div>
           <div class="co-ship-hint" id="coShipHint" role="status" aria-live="polite"></div>
+          <p class="co-ship-intl" id="coShipIntl" role="note" hidden></p>
           <div class="co-line" id="coTaxLine" style="display:none"><span id="coTaxLabel"><span class="t-es">Impuesto</span><span class="t-en">Tax</span></span><strong id="coImpuesto">$0</strong></div>
           <div class="co-discount-line" id="coZelleRow" style="display:none"><span><span class="t-es">Descuento Zelle</span><span class="t-en">Zelle Discount</span></span><strong id="coZelleAmt">-$0.00</strong></div>
           <div class="co-gc-line" id="coGcRow" style="display:none"><span><span class="t-es">Tarjeta de regalo</span><span class="t-en">Gift card</span> <small id="coGcCode" style="opacity:.65;font-weight:400"></small></span><strong>-$<span id="coGcAmt">0.00</span></strong></div>
@@ -718,7 +729,7 @@
   </div>
 </div>
 
-<script src="/en/ui_kits/store/app.js?v=8a4ce4f743"></script>
+<script src="/en/ui_kits/store/app.js?v=369c34d880"></script>
 <script src="/ui_kits/store/store-extras.js?v=a53245104c"></script>
 </body>
 </html>
