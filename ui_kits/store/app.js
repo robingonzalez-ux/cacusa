@@ -2573,12 +2573,15 @@ function _coPaisValue() { const el = document.getElementById('coPais'); return e
 // coordinar por WhatsApp. Zelle sigue sin ofrecerse para estos países.
 // Con "Otro", el país sale de la lista #coPaisOtro (código ISO de 2 letras, lo que pide USPS).
 const INTL_NOT_INTL = ['US', 'EC', 'PR', 'GU', 'VI', 'AS', 'MP', 'UM', 'FM', 'MH', 'PW'];
-const INTL_ISO = 'AD AE AF AG AI AL AM AO AR AT AU AW AZ BA BB BD BE BF BG BH BI BJ BM BN BO BR BS BT BW BY BZ CA CD CF CG CH CI CK CL CM CN CO CR CU CV CW CY CZ DE DJ DK DM DO DZ EE EG ER ES ET FI FJ FK FO FR GA GB GD GE GF GH GI GL GM GN GP GQ GR GT GW GY HK HN HR HT HU ID IE IL IN IQ IR IS IT JM JO JP KE KG KH KI KM KN KR KW KY KZ LA LB LC LI LK LR LS LT LU LV LY MA MC MD ME MG MK ML MM MN MO MQ MR MS MT MU MV MW MX MY MZ NA NC NE NG NI NL NO NP NR NZ OM PA PE PF PG PH PK PL PM PN PT PY QA RE RO RS RU RW SA SB SC SD SE SG SH SI SK SL SM SN SO SR SS ST SV SX SY SZ TC TD TG TH TJ TL TM TN TO TR TT TV TW TZ UA UG UY UZ VA VC VE VG VN VU WF WS YE YT ZA ZM ZW'.split(' ');
+// 8 dic: sin envío por sanciones de EE.UU. (embargo: Cuba, Irán, Corea del Norte, Siria; joyería es
+// "artículo de lujo" con exportación prohibida a Rusia y Bielorrusia). Igual en cacusa-admin.
+const INTL_BLOCKED = ['CU', 'IR', 'KP', 'SY', 'RU', 'BY'];
+const INTL_ISO = 'AD AE AF AG AI AL AM AO AR AT AU AW AX AZ BA BB BD BE BF BG BH BI BJ BL BM BN BO BQ BR BS BT BW BZ CA CC CD CF CG CH CI CK CL CM CN CO CR CV CW CX CY CZ DE DJ DK DM DO DZ EE EG EH ER ES ET FI FJ FK FO FR GA GB GD GE GF GG GH GI GL GM GN GP GQ GR GT GW GY HK HN HR HT HU ID IE IL IM IN IQ IS IT JE JM JO JP KE KG KH KI KM KN KR KW KY KZ LA LB LC LI LK LR LS LT LU LV LY MA MC MD ME MF MG MK ML MM MN MO MQ MR MS MT MU MV MW MX MY MZ NA NC NE NF NG NI NL NO NP NR NU NZ OM PA PE PF PG PH PK PL PM PN PT PY QA RE RO RS RW SA SB SC SD SE SG SH SI SK SL SM SN SO SR SS ST SV SX SZ TC TD TG TH TJ TK TL TM TN TO TR TT TV TW TZ UA UG UY UZ VA VC VE VG VN VU WF WS YE YT ZA ZM ZW'.split(' ');
 function _coCountryCode() {
   const p = _coPaisValue();
   if (p !== 'OTHER') return p;
   const o = document.getElementById('coPaisOtro');
-  return o && /^[A-Z]{2}$/.test(o.value) && !INTL_NOT_INTL.includes(o.value) ? o.value : '';
+  return o && /^[A-Z]{2}$/.test(o.value) && !INTL_NOT_INTL.includes(o.value) && !INTL_BLOCKED.includes(o.value) ? o.value : '';
 }
 (function _fillOtherCountries() {
   const sel = document.getElementById('coPaisOtro');
