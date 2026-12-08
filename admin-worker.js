@@ -125,6 +125,12 @@
  * Wave 3: segundo Cron Trigger "3 13 * * *" (08:03 en Ecuador) → push "Para hoy" (runMorningCron).
  * Sin él, el resumen sale en la corrida de las 11:07. Llaves nuevas: crm:<id> (notas de clientas),
  * admin_reorder (punto de reposición), bis:<productId> + bis_index (avísame cuando vuelva).
+ * 8 dic (4 APIs de USPS, sin secrets nuevos; ver los bloques "Días de entrega", "Avisos de USPS por
+ * suscripción", "Ajustes de USPS" y "UserInfo"): rutas /pub/us-ship-days, /usps/tracking-webhook
+ * (pública, la llama USPS), /usps/tracking-subs, /order/usps-adjustments, /usps/userinfo. Scopes que
+ * debe tener la app de USPS: international-service-standard, service-standards, subscriptions-tracking,
+ * adjustments, openid (+ usps:payment_methods, usps:MIDs). Llaves nuevas: intlstd:v1:*, usstd:v1:*,
+ * uspssubsecret:v1 (secreto HMAC del webhook, sin TTL), uspssub:<tracking>, uspssubday:*, uspssubstats:v1.
  */
 
 const GH_OWNER  = 'robingonzalez-ux';
@@ -171,6 +177,9 @@ export default {
       try { return await handleMktUnsub(request, env); }
       catch (e) { console.error('m/baja:', e.message); return new Response('Error', { status: 500 }); }
     }
+    // Avisos de USPS por suscripción (8 dic): lo llama USPS, no el navegador. Antes del parseo
+    // genérico del body porque SIEMPRE debe responder 200 (si no, USPS suspende la URL).
+    if (path.endsWith(USPS_SUB_LISTENER_PATH) && request.method === 'POST') return await handleUspsTrackingWebhook(request, env, ctx);
     // Stock público para la tienda (18 nov): GET, sin sesión ni body, cacheable 60 s.
     if (path.endsWith('/pub/stock') && (request.method === 'GET' || request.method === 'POST')) {
       try { return await handlePubStock(env, allowOrigin); }
@@ -242,6 +251,11 @@ export default {
       if (path.endsWith('/pub/intl-ship-quote')) {
         if (!ORIGIN_ALLOWLIST.includes(origin)) return err('No permitido', 403, allowOrigin);
         return await handleIntlShipQuote(body, env, allowOrigin, request, false);
+      }
+      // Días de entrega de USPS para EE.UU. (8 dic): solo informativo, mismas protecciones.
+      if (path.endsWith('/pub/us-ship-days')) {
+        if (!ORIGIN_ALLOWLIST.includes(origin)) return err('No permitido', 403, allowOrigin);
+        return await handleUsShipDays(body, env, allowOrigin, request);
       }
       if (path.endsWith('/internal/intl-ship-quote')) {
         if (!isInternalIngest(request, env)) return err('No permitido', 403, allowOrigin);
@@ -515,6 +529,9 @@ export default {
       if (path.endsWith('/order/entrega-undo')) return await handleEntregaUndo(body, env, allowOrigin, session, ctx);
       if (path.endsWith('/order/usps-notify')) return await handleUspsNotifyRetry(body, env, allowOrigin, ctx);
       if (path.endsWith('/order/usps-status')) return await handleUspsStatus(body, env, allowOrigin);
+      if (path.endsWith('/order/usps-adjustments')) return await handleUspsAdjustments(body, env, allowOrigin);
+      if (path.endsWith('/usps/tracking-subs')) return await handleUspsTrackingSubs(body, env, allowOrigin);
+      if (path.endsWith('/usps/userinfo')) return await handleUspsUserinfo(env, allowOrigin);
       if (path.endsWith('/order/cns-export')) return await handleCnsExport(body, env, allowOrigin);
       if (path.endsWith('/identify/refs'))      return await handleIdentifyRefs(env, allowOrigin);
       if (path.endsWith('/identify/ref/add'))   return await handleIdentifyRefAdd(body, env, allowOrigin);
@@ -2040,7 +2057,7 @@ async function handleOrderUpdate(body, env, origin, session, ctx) {
   }
   if (ctx) ctx.waitUntil(refreshOrdersCache(env).catch(() => {}));
   if (sendShipEmail && ctx) ctx.waitUntil(sendShippingConfirmationEmail(order, env).catch(e => console.error('email de envío (tracking manual) falló:', e.message)));
-  if (ctx && uspsTrackingNew && uspsNotifyDue(order)) ctx.waitUntil(registerUspsNotifications(env, order.id, { auto: true }).catch(e => console.error('avisos USPS falló:', e.message)));
+  if (ctx && uspsTrackingNew) ctx.waitUntil(uspsAfterTracking(env, order.id, { notify: uspsNotifyDue(order) }));
   return ok({ ok: true, order: orderForPanel(order) }, origin);
 }
 
@@ -6908,7 +6925,7 @@ async function handleUspsLabel(body, env, origin, session, ctx) {
     await env.CACUSA_KV.put(orderKey(order.id), JSON.stringify(order));
     if (ctx) ctx.waitUntil(refreshOrdersCache(env).catch(() => {}));
     if (avisar) ctx.waitUntil(sendShippingConfirmationEmail(order, env).catch(e => console.error('email de tracking falló:', e.message)));
-    if (ctx && uspsNotifyDue(order)) ctx.waitUntil(registerUspsNotifications(env, order.id, { auto: true }).catch(e => console.error('avisos USPS falló:', e.message)));
+    if (ctx) ctx.waitUntil(uspsAfterTracking(env, order.id, { notify: uspsNotifyDue(order) }));
     return ok({ ok: true, tracking: order.tracking, labelBase64, labelFormat: order.labelFormat, labelStored: true, costo }, origin);
   } catch (e) {
     console.error('USPS label falló:', e.message);
@@ -8511,6 +8528,9 @@ async function runCron(env) {
     used = r.llamadas || 0;
     console.log('entregado automático (USPS):', JSON.stringify(r));
   } catch (e) { used = USPS_AUTOTRACK_MAX + 2; console.error('entregado automático falló:', e && e.message); }
+  // 8 dic: suscripciones de USPS que quedaron pendientes (tope diario o USPS ocupado), máx. 3.
+  try { const rs = await runUspsSubBackfill(env); used += rs.llamadas || 0; if (rs.intentos) console.log('suscripciones USPS:', JSON.stringify(rs)); }
+  catch (e) { console.error('suscripciones USPS fallaron:', e && e.message); }
   const subreqMax = Math.max(0, Math.min(AUTO_MAIL_SUBREQ_MAX, CRON_SUBREQ_TOTAL - used));
   let mailCalls = subreqMax;
   try {
@@ -8635,9 +8655,8 @@ async function runAutoDelivered(env, { dryRun = false, max = USPS_AUTOTRACK_MAX 
   // reconstrucción de orders_cache y una sola escritura del estado de rotación.
   const doneIds = new Set();
   for (const d of delivered) {
-    const fresh = await orderGet(env, d.id);
-    if (!applyUspsDelivered(fresh, d.tn, d.at)) continue;
-    try { await env.CACUSA_KV.put(orderKey(d.id), JSON.stringify(fresh)); out.escrituras++; out.entregados.push(fresh.numero || fresh.id); doneIds.add(String(d.id)); }
+    // 8 dic: misma función que usa el webhook de USPS (markOrderUspsDelivered → applyUspsDelivered).
+    try { const fresh = await markOrderUspsDelivered(env, d.id, d.tn, d.at); if (fresh) { out.escrituras++; out.entregados.push(fresh.numero || fresh.id); doneIds.add(String(d.id)); } }
     catch (e) { console.error('entregado automático (put):', e.message); }
   }
   if (doneIds.size) { try { await refreshOrdersCache(env); out.escrituras++; } catch (_) {} }
@@ -9195,6 +9214,12 @@ async function handleIntlShipQuote(body, env, origin, request, internal) {
   if (!q.ok) return ok({ ok: false, code: q.code }, origin);
   // A la tienda solo lo que muestra; cacusa-square recibe además el paquete (va al pedido).
   const pub = { ok: true, estimated: true, country: q.country, mailClass: q.mailClass, service: q.service, cents: q.cents, amount: q.amount, productDefinition: q.productDefinition };
+  // 8 dic: días estimados de USPS (International Service Standards) solo para la tienda. Si falla,
+  // la cotización sale igual, sin días.
+  if (!internal) {
+    const std = await intlServiceStandard(env, q.country, q.mailClass);
+    if (std) { pub.deliveryMessage = std.message; if (std.days) pub.deliveryDays = std.days; }
+  }
   return ok(internal ? { ...pub, package: q.package, pieces: q.pieces, quotedAt: q.quotedAt, cached: q.cached } : pub, origin);
 }
 // Lo que se guarda en el pedido (solo camino trusted, desde cacusa-square): lo mínimo para que
@@ -9218,6 +9243,530 @@ function intlShipInfoForOrder(v) {
   };
 }
 // ═══ fin envío internacional ══════════════════════════════════════════════════════════════
+
+// ═══ Días de entrega de USPS en el checkout (8 dic) ══════════════════════════════════════
+// Solo informativo: nunca cambia un precio y si USPS falla no se muestra nada.
+// (a) Internacional: API International Service Standards v3.0.2 (scope `international-service-
+//     standard`), GET /international-service-standard/v3/international-service-standard
+//     ?countryCode&mailClass → serviceStandardMessage ("Estimated delivery in 5-9 business days").
+//     Se agrega a la respuesta de /pub/intl-ship-quote (no a la interna de cacusa-square).
+// (b) EE.UU.: API Service Standards v3 (scope `service-standards`), GET /service-standards/v3/
+//     standards?originZIPCode&destinationZIPCode&mailClass=USPS_GROUND_ADVANTAGE&weight → array
+//     Standard con `days`. Con weight USPS devuelve uno; si igual llegan 2 se elige por `notes`
+//     (WEIGHT_LESS_THAN_1_POUND / ..._GREATER_THAN_OR_EQUAL_TO_1_POUND). Ruta pública
+//     POST /pub/us-ship-days (Origin exacto + límite por IP). Son días DESDE EL ENVÍO: la tienda
+//     nunca muestra expectedDeliveryDate como fecha prometida.
+// Cuota: caché en KV de 7 días (fallo: 6 h, para no reintentar en cada visita), tope diario propio
+// de llamadas reales y tiempo máximo de espera corto para no demorar la cotización.
+const INTL_STD_PATH = '/international-service-standard/v3/international-service-standard';
+const INTL_STD_MAILCLASSES = new Set(['FIRST-CLASS_PACKAGE_INTERNATIONAL_SERVICE', 'PRIORITY_MAIL_INTERNATIONAL', 'PRIORITY_MAIL_EXPRESS_INTERNATIONAL']);
+const USPS_DAYS_CACHE_TTL = 7 * 86400;
+const USPS_DAYS_FAIL_TTL = 6 * 3600;
+const USPS_DAYS_DAILY_BUDGET = 60;
+const USPS_DAYS_TIMEOUT_MS = 3500;
+const US_DAYS_PUBLIC_RL = { max: 30, windowSec: 600 };
+
+function uspsCleanText(v, max = 160) {
+  return String(v == null ? '' : v).replace(/<[^>]*>/g, ' ').replace(/[\u0000-\u001F\u007F-\u009F\u2028\u2029]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
+}
+// "Estimated delivery in 5-9 business days" → { min:5, max:9, business:true }. null si no se entiende.
+function uspsParseDaysMessage(msg) {
+  const s = String(msg || '');
+  const business = /business/i.test(s);
+  let m = s.match(/(\d{1,2})\s*(?:-|–|to)\s*(\d{1,2})\s*(?:business\s+)?days?/i);
+  if (m) { const a = +m[1], b = +m[2]; if (a >= 1 && b >= a && b <= 90) return { min: a, max: b, business }; }
+  m = s.match(/(\d{1,2})\s*(?:business\s+)?days?/i);
+  if (m) { const a = +m[1]; if (a >= 1 && a <= 90) return { min: a, max: a, business }; }
+  return null;
+}
+function uspsTimeoutSignal() {
+  try { return AbortSignal.timeout(USPS_DAYS_TIMEOUT_MS); } catch (_) { return undefined; }
+}
+// GET a USPS con caché en KV. Devuelve el objeto guardado ({...} o {fail:true}); nunca lanza.
+async function uspsDaysCached(env, key, url, parse, accion) {
+  if (env.CACUSA_KV) {
+    const raw = await env.CACUSA_KV.get(key).catch(() => null);
+    if (raw) { try { const c = JSON.parse(raw); if (c && typeof c === 'object') return c; } catch (_) {} }
+  }
+  if (!env.USPS_CONSUMER_KEY || !env.USPS_CONSUMER_SECRET) return { fail: true };
+  if (!(await rateLimit(env, 'uspsdays', 'global', USPS_DAYS_DAILY_BUDGET, 86400))) return { fail: true };
+  let val, ttl = USPS_DAYS_CACHE_TTL;
+  try {
+    const d = await uspsWithTokens(env, false, async (token) => {
+      const r = await fetch(url, { method: 'GET', headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' }, signal: uspsTimeoutSignal() });
+      const text = await r.text();
+      if (!r.ok) throw uspsError(`USPS ${accion} (${r.status}): ${text.slice(0, 200)}`, r.status);
+      try { return JSON.parse(text); } catch (_) { throw uspsError(`USPS ${accion}: respuesta no es JSON`, 502); }
+    }, accion);
+    val = parse(d);
+    if (!val) { val = { fail: true }; }
+  } catch (e) {
+    console.error(accion + ':', String(e && e.message || e).slice(0, 200));
+    val = { fail: true };
+    // 400/404 = USPS no tiene estándar para ese destino: se recuerda 7 días. Lo demás, 6 h.
+    if (!(e && (e.status === 400 || e.status === 404))) ttl = USPS_DAYS_FAIL_TTL;
+  }
+  if (env.CACUSA_KV) await env.CACUSA_KV.put(key, JSON.stringify({ ...val, at: new Date().toISOString() }), { expirationTtl: ttl }).catch(() => {});
+  return val;
+}
+async function intlServiceStandard(env, cc, mailClass) {
+  try {
+    if (!/^[A-Z]{2}$/.test(String(cc || '')) || !INTL_STD_MAILCLASSES.has(mailClass)) return null;
+    const url = `${uspsBaseUrl()}${INTL_STD_PATH}?countryCode=${encodeURIComponent(cc)}&mailClass=${encodeURIComponent(mailClass)}`;
+    const v = await uspsDaysCached(env, `intlstd:v1:${cc}:${mailClass}`, url, (d) => {
+      const msg = uspsCleanText(d && d.serviceStandardMessage);
+      return msg ? { message: msg, days: uspsParseDaysMessage(msg) } : null;
+    }, 'intl-dias');
+    return v && !v.fail && v.message ? { message: v.message, days: v.days || null } : null;
+  } catch (e) { console.error('intl-dias:', e && e.message); return null; }
+}
+// Elige el Standard que aplica al peso del paquete (o el único que llegó).
+function usStdPick(list, weightLb) {
+  const arr = (Array.isArray(list) ? list : []).filter(s => s && Number.isFinite(Number(s.days)) && Number(s.days) >= 1 && Number(s.days) <= 30);
+  if (!arr.length) return null;
+  if (arr.length === 1) return arr[0];
+  const want = weightLb < 1 ? 'WEIGHT_LESS_THAN_1_POUND' : 'WEIGHT_GREATER_THAN_OR_EQUAL_TO_1_POUND';
+  return arr.find(s => s.notes === want) || null;
+}
+async function usShipDays(env, zip) {
+  try {
+    const z = String(zip || '').trim().slice(0, 5);
+    if (!/^\d{5}$/.test(z)) return null;
+    let fromZip = '';
+    try { fromZip = String(JSON.parse(env.USPS_FROM_ADDRESS || '{}').ZIPCode || '').trim().split('-')[0]; } catch (_) {}
+    if (!/^\d{5}$/.test(fromZip)) return null;
+    const catalog = await fetchCatalogForOrderValidation().catch(() => null);
+    const pkg = intlBasePackage(catalog && catalog.shipping);
+    const weightLb = Math.round((pkg.weightOz / 16) * 10000) / 10000;
+    const url = `${uspsBaseUrl()}/service-standards/v3/standards?originZIPCode=${fromZip}&destinationZIPCode=${z}&mailClass=USPS_GROUND_ADVANTAGE&weight=${weightLb}`;
+    const v = await uspsDaysCached(env, `usstd:v1:${z}:${weightLb}`, url, (d) => {
+      const s = usStdPick(d, weightLb);
+      return s ? { days: Math.round(Number(s.days)) } : null;
+    }, 'us-dias');
+    return v && !v.fail && Number.isInteger(v.days) ? { days: v.days } : null;
+  } catch (e) { console.error('us-dias:', e && e.message); return null; }
+}
+async function handleUsShipDays(body, env, origin, request) {
+  if (!(await rateLimit(env, 'usdays', clientIp(request), US_DAYS_PUBLIC_RL.max, US_DAYS_PUBLIC_RL.windowSec))) return jsonResp({ ok: false, code: 'RATE' }, 429, origin);
+  const r = await usShipDays(env, body && body.zip);
+  return ok(r ? { ok: true, days: r.days, mailClass: 'USPS_GROUND_ADVANTAGE' } : { ok: false }, origin);
+}
+
+// ═══ Avisos de USPS por suscripción (webhook) para "Entregado" (8 dic) ═══════════════════
+// API Subscriptions - Tracking 3.2 (v3.2.12, scope `subscriptions-tracking`). Una suscripción POR
+// NÚMERO DE TRACKING (no por MID: casi todas las guías salen de Click-N-Ship y no llevan nuestro
+// MID), con trackingEventTypes ['DELIVERY_ACTIVITY'] (entregado, retraso o acción necesaria).
+// - Se crea en el mismo momento en que hoy se registran los avisos a la clienta (pedido que queda
+//   con tracking de USPS: guía del panel o tracking pegado), una sola vez por número
+//   (KV uspssub:<tn>), con tope diario de creaciones automáticas. El cron diario completa las
+//   que quedaron pendientes (máx. 3 por corrida).
+// - Listener: POST <Worker>/usps/tracking-webhook. USPS manda {subscriptionId, subscriptionType,
+//   timestamp, payload (string JSON)} y la cabecera X-HMAC = base64(HMAC-SHA256(secret,
+//   timestamp + payload)). SIEMPRE responde 200 rápido (también con HMAC inválido o JSON roto):
+//   si USPS no recibe 200 reintenta 24 h y después SUSPENDE todas las suscripciones de esa URL.
+//   Lo inválido solo suma un contador.
+// - Secreto: 32 caracteres aleatorios, generado una vez y guardado en KV (uspssubsecret:v1). Nunca
+//   en el código ni en logs.
+// - Evento de entrega → applyUspsDelivered(), la MISMA lógica del cron (Entregado + entregadoAt +
+//   entregadoFuente 'usps' + entregadoAuto), idempotente. El cron sigue como respaldo.
+// - adminNotification: el correo del negocio desde el que salen los correos (MAIL_FROM_EMAIL).
+// - USPS borra suscripciones tras 30 días sin tráfico y admite máx. 10 URLs únicas por CRID (acá
+//   se usa una sola).
+const USPS_SUBS_BASE = 'https://apis.usps.com/subscriptions-tracking/v3r2';
+const USPS_SUB_LISTENER_PATH = '/usps/tracking-webhook';
+const USPS_SUB_SECRET_KEY = 'uspssubsecret:v1';
+const USPS_SUB_STATS_KEY = 'uspssubstats:v1';
+const USPS_SUB_AUTO_MAX = 15;          // creaciones automáticas por día (hora del Este)
+const USPS_SUB_BACKFILL_MAX = 3;       // pendientes que completa el cron por corrida
+const USPS_SUB_BACKFILL_DAYS = 30;     // solo pedidos despachados hace menos de esto
+const USPS_SUB_REACTIVATE_MAX = 5;     // reactivaciones por clic (2 llamadas cada una)
+const USPS_SUB_RECORD_TTL = 120 * 86400;
+const MAIL_FROM_EMAIL = 'facturacioncacusa@gmail.com'; // remitente de sendGmail()
+
+function uspsSubListenerUrl() { return ADMIN_WORKER_PUBLIC_URL + USPS_SUB_LISTENER_PATH; }
+function uspsSubKey(tn) { return 'uspssub:' + tn; }
+function uspsTnClean(v) { return String(v || '').replace(/\s+/g, '').toUpperCase(); }
+function uspsRandomSecret(len = 32) {
+  const abc = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+  let out = '';
+  while (out.length < len) {
+    for (const b of crypto.getRandomValues(new Uint8Array(64))) { if (b < 248 && out.length < len) out += abc[b % 62]; }
+  }
+  return out;
+}
+async function uspsSubSecret(env, create) {
+  if (!env.CACUSA_KV) return null;
+  const s = await env.CACUSA_KV.get(USPS_SUB_SECRET_KEY);
+  if (s && s.length === 32) return s;
+  if (!create) return null;
+  const fresh = uspsRandomSecret(32);
+  await env.CACUSA_KV.put(USPS_SUB_SECRET_KEY, fresh);
+  return fresh;
+}
+async function uspsHmacB64(secret, data) {
+  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const sig = new Uint8Array(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(data)));
+  let bin = ''; for (const b of sig) bin += String.fromCharCode(b);
+  return btoa(bin);
+}
+async function uspsSubStatsBump(env, patch) {
+  if (!env.CACUSA_KV) return;
+  try {
+    let st = {};
+    try { st = JSON.parse(await env.CACUSA_KV.get(USPS_SUB_STATS_KEY) || '{}') || {}; } catch (_) {}
+    for (const [k, v] of Object.entries(patch)) {
+      if (typeof v === 'number' && k !== 'lastEventMs') st[k] = (Number(st[k]) || 0) + v; else st[k] = v;
+    }
+    await env.CACUSA_KV.put(USPS_SUB_STATS_KEY, JSON.stringify(st));
+  } catch (_) {}
+}
+function uspsSubDue(order) {
+  return !!order && orderHasUspsTracking(order) && order.estado !== 'Cancelado' && !order.archivado;
+}
+async function uspsSubCreateRequest(env, oauthToken, tn, secret) {
+  const r = await fetch(`${USPS_SUBS_BASE}/subscriptions`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${oauthToken}`, 'Content-Type': 'application/json', Accept: 'application/json' },
+    body: JSON.stringify({
+      listenerURL: uspsSubListenerUrl(),
+      secret,
+      adminNotification: [{ email: MAIL_FROM_EMAIL }],
+      filterProperties: { trackingNumber: tn, trackingEventTypes: ['DELIVERY_ACTIVITY'] },
+    }),
+  });
+  const text = await r.text();
+  let d = {}; try { d = JSON.parse(text); } catch (_) {}
+  // El POST ya revisa duplicados (spec): si USPS dice que ya existe, se toma como activa.
+  if (r.status === 409) return { id: '', msg: 'ya existía en USPS' };
+  if (!r.ok) throw uspsError(`USPS suscripción (${r.status}): ${text.slice(0, 300)}`, r.status);
+  return { id: String(d.subscriptionId || '').slice(0, 80), msg: String(d.status || 'creada').slice(0, 40) };
+}
+// Crea (si hace falta) la suscripción del tracking del pedido. Estado en KV uspssub:<tn> =
+// { orderId, status:'activo'|'pendiente'|'error', id, at, msg, tries, delivered? }. Nunca toca
+// el pedido (así no compite con otras escrituras del mismo pedido).
+async function registerUspsTrackingSub(env, orderId, { auto = false } = {}) {
+  if (!env.CACUSA_KV || !env.USPS_CONSUMER_KEY || !env.USPS_CONSUMER_SECRET) return null;
+  const order = await orderGet(env, orderId);
+  if (!uspsSubDue(order)) return null;
+  const tn = uspsTnClean(order.tracking);
+  let rec = null;
+  try { rec = JSON.parse(await env.CACUSA_KV.get(uspsSubKey(tn)) || 'null'); } catch (_) {}
+  if (rec && (rec.status === 'activo' || rec.delivered || (rec.status === 'error' && auto) || (Number(rec.tries) || 0) >= 5)) return rec;
+  const claimKey = `uspssubclaim:${tn}`;
+  if (await env.CACUSA_KV.get(claimKey)) return rec;
+  await env.CACUSA_KV.put(claimKey, '1', { expirationTtl: 120 });
+  try { return await uspsSubCreateOnce(env, order, tn, rec, auto); }
+  finally { await env.CACUSA_KV.delete(claimKey).catch(() => {}); }
+}
+async function uspsSubCreateOnce(env, order, tn, rec, auto) {
+  const tries = (rec ? Number(rec.tries) || 0 : 0) + 1;
+  const base = { orderId: String(order.id), at: new Date().toISOString(), tries };
+  if (auto) {
+    const dayKey = `uspssubday:${easternDate()}`;
+    const n = Number(await env.CACUSA_KV.get(dayKey)) || 0;
+    if (n >= USPS_SUB_AUTO_MAX) {
+      const out = { ...base, status: 'pendiente', msg: 'tope diario de suscripciones (cuota de USPS); la completa el cron', tries: tries - 1 };
+      await env.CACUSA_KV.put(uspsSubKey(tn), JSON.stringify(out), { expirationTtl: USPS_SUB_RECORD_TTL });
+      return out;
+    }
+    await env.CACUSA_KV.put(dayKey, String(n + 1), { expirationTtl: 172800 });
+  }
+  let out;
+  try {
+    const secret = await uspsSubSecret(env, true);
+    const r = await uspsWithTokens(env, false, (tok) => uspsSubCreateRequest(env, tok, tn, secret), 'suscr USPS');
+    out = { ...base, status: 'activo', id: r.id, msg: r.msg };
+  } catch (e) {
+    const pend = e && (e.status === 429 || e.status === 503 || !e.status);
+    out = { ...base, status: pend ? 'pendiente' : 'error', msg: String(e && e.message || e).slice(0, 300) };
+  }
+  await env.CACUSA_KV.put(uspsSubKey(tn), JSON.stringify(out), { expirationTtl: USPS_SUB_RECORD_TTL });
+  return out;
+}
+// Después de que un pedido queda con tracking de USPS: avisos a la clienta y suscripción, uno
+// detrás del otro (los avisos reescriben el pedido; la suscripción solo escribe su llave).
+async function uspsAfterTracking(env, orderId, { notify }) {
+  if (notify) await registerUspsNotifications(env, orderId, { auto: true }).catch(e => console.error('avisos USPS falló:', e.message));
+  await registerUspsTrackingSub(env, orderId, { auto: true }).catch(e => console.error('suscripción USPS falló:', e.message));
+}
+// Cron: completa hasta USPS_SUB_BACKFILL_MAX suscripciones pendientes (pedidos "Enviado" recientes).
+async function runUspsSubBackfill(env, { max = USPS_SUB_BACKFILL_MAX } = {}) {
+  const out = { revisados: 0, intentos: 0, creadas: 0, llamadas: 0 };
+  if (!env.CACUSA_KV || !env.USPS_CONSUMER_KEY || !env.USPS_CONSUMER_SECRET || max <= 0) return out;
+  let orders = [];
+  try { const od = JSON.parse((await env.CACUSA_KV.get('orders_cache')) || '{}'); if (Array.isArray(od.orders)) orders = od.orders; } catch (_) {}
+  const now = Date.now();
+  const cands = orders.filter(o => o && o.estado === 'Enviado' && uspsSubDue(o) && now - orderShippedAtMs(o) <= USPS_SUB_BACKFILL_DAYS * 86400000);
+  for (const o of cands) {
+    if (out.intentos >= max) break;
+    out.revisados++;
+    const tn = uspsTnClean(o.tracking);
+    let rec = null;
+    try { rec = JSON.parse(await env.CACUSA_KV.get(uspsSubKey(tn)) || 'null'); } catch (_) {}
+    // Solo las que quedaron 'pendiente' (tope diario, USPS ocupado). Pedidos despachados antes de
+    // esta versión no se suscriben solos: para esos queda el cron de siempre.
+    if (!rec || rec.status !== 'pendiente' || (Number(rec.tries) || 0) >= 5) continue;
+    out.intentos++;
+    const r = await registerUspsTrackingSub(env, o.id, { auto: true });
+    if (r && r.status === 'pendiente' && /tope diario/.test(r.msg || '')) break;
+    out.llamadas += 2;
+    if (r && r.status === 'activo') out.creadas++;
+  }
+  return out;
+}
+// ¿El evento dice entregado? Campos del spec (CoreTrackingDetail/TrackingEvent): statusCategory
+// (la misma regla del cron), status ("Delivered, Front Door/Porch") y el eventCode del evento más
+// reciente (01 = Delivered, Pub 199). El ejemplo oficial trae statusCategory "Accepted" con status
+// "Delivered…", por eso no basta statusCategory.
+function uspsSubEventDelivered(p) {
+  if (!p || typeof p !== 'object') return false;
+  if (uspsItemDelivered(p)) return true;
+  const s = String(p.status || '');
+  if (/^delivered\b/i.test(s)) return true;
+  const evs = Array.isArray(p.trackingEvents) ? p.trackingEvents : [];
+  return !!(evs[0] && String(evs[0].eventCode || '') === '01');
+}
+function uspsSubDeliveredAt(p) {
+  const evs = Array.isArray(p && p.trackingEvents) ? p.trackingEvents : [];
+  const ev = evs.find(e => e && String(e.eventCode || '') === '01')
+    || evs.find(e => e && /deliver/i.test(String(e.eventType || '')) && !/out for|attempt/i.test(String(e.eventType || '')));
+  const raw = ev && (ev.eventTimestamp || ev.GMTTimestamp);
+  const t = raw ? new Date(raw).getTime() : NaN;
+  if (!Number.isFinite(t) || t > Date.now() + 3600000 || t < Date.now() - 120 * 86400000) return null;
+  return new Date(t).toISOString();
+}
+// Relee el pedido y aplica "entregado por USPS" con applyUspsDelivered (la lógica del cron).
+// Devuelve el pedido guardado o null. requireEnviado (webhook): igual que los candidatos del cron,
+// solo se toca un pedido que sigue "Enviado" (no archivado ni con autoTrackOff).
+async function markOrderUspsDelivered(env, orderId, tn, atIso, { requireEnviado = false } = {}) {
+  const fresh = await orderGet(env, orderId);
+  if (!fresh) return null;
+  if (requireEnviado && (fresh.estado !== 'Enviado' || fresh.archivado || fresh.autoTrackOff)) return null;
+  if (!applyUspsDelivered(fresh, tn, atIso)) return null;
+  await env.CACUSA_KV.put(orderKey(orderId), JSON.stringify(fresh));
+  return fresh;
+}
+async function uspsSubProcessDelivery(env, tn, p) {
+  const ids = new Set();
+  let rec = null;
+  try { rec = JSON.parse(await env.CACUSA_KV.get(uspsSubKey(tn)) || 'null'); } catch (_) {}
+  if (rec && rec.orderId) ids.add(String(rec.orderId));
+  try {
+    const od = JSON.parse((await env.CACUSA_KV.get('orders_cache')) || '{}');
+    for (const o of (Array.isArray(od.orders) ? od.orders : [])) if (o && uspsTnClean(o.tracking) === tn) ids.add(String(o.id));
+  } catch (_) {}
+  const at = uspsSubDeliveredAt(p);
+  let changed = 0;
+  for (const id of ids) { try { if (await markOrderUspsDelivered(env, id, tn, at, { requireEnviado: true })) changed++; } catch (e) { console.error('webhook USPS (pedido):', e.message); } }
+  if (changed) await refreshOrdersCache(env).catch(() => {});
+  if (rec && !rec.delivered) { rec.delivered = true; await env.CACUSA_KV.put(uspsSubKey(tn), JSON.stringify(rec), { expirationTtl: USPS_SUB_RECORD_TTL }).catch(() => {}); }
+  return changed;
+}
+// POST /usps/tracking-webhook — público (lo llama USPS). SIEMPRE 200.
+async function handleUspsTrackingWebhook(request, env, ctx) {
+  const done = () => new Response('{"ok":true}', { status: 200, headers: { 'Content-Type': 'application/json' } });
+  const later = (p) => { const q = Promise.resolve(p).catch(e => console.error('webhook USPS:', e && e.message)); if (ctx && ctx.waitUntil) ctx.waitUntil(q); return q; };
+  try {
+    if (!env.CACUSA_KV) return done();
+    if (Number(request.headers.get('content-length') || 0) > 262144) { later(uspsSubStatsBump(env, { malformed: 1, lastBadAt: new Date().toISOString() })); return done(); }
+    const text = (await request.text()).slice(0, 262144);
+    let n = null;
+    try { n = JSON.parse(text); } catch (_) {}
+    if (!n || typeof n !== 'object' || typeof n.payload !== 'string' || typeof n.timestamp !== 'string') {
+      later(uspsSubStatsBump(env, { malformed: 1, lastBadAt: new Date().toISOString() })); return done();
+    }
+    const got = String(request.headers.get('X-HMAC') || request.headers.get('hmac-header') || '').trim();
+    const secret = await uspsSubSecret(env, false);
+    const expected = secret ? await uspsHmacB64(secret, n.timestamp + n.payload) : '';
+    if (!secret || !got || !safeEqual(got, expected)) {
+      later(uspsSubStatsBump(env, { badHmac: 1, lastBadAt: new Date().toISOString() })); return done();
+    }
+    let p = null;
+    try { p = JSON.parse(n.payload); } catch (_) {}
+    const tn = uspsTnClean(p && p.trackingNumber);
+    if (!p || typeof p !== 'object' || !/^[A-Z0-9]{10,40}$/.test(tn)) {
+      later(uspsSubStatsBump(env, { malformed: 1, lastBadAt: new Date().toISOString() })); return done();
+    }
+    const delivered = uspsSubEventDelivered(p);
+    later((async () => {
+      const changed = delivered ? await uspsSubProcessDelivery(env, tn, p) : 0;
+      await uspsSubStatsBump(env, { events: 1, delivered: changed, lastEventAt: new Date().toISOString(), lastEventTn: '…' + tn.slice(-4),
+        lastEventStatus: uspsCleanText(p.status || p.statusCategory, 60) });
+    })());
+  } catch (e) { console.error('webhook USPS:', e && e.message); }
+  return done();
+}
+// Lista las suscripciones de la cuenta en USPS (máx. 3 páginas de 100).
+async function uspsSubList(tok) {
+  const all = [];
+  for (let offset = 0; offset < 300; offset += 100) {
+    const r = await fetch(`${USPS_SUBS_BASE}/subscriptions?limit=100&offset=${offset}`, { headers: { Authorization: `Bearer ${tok}`, Accept: 'application/json' } });
+    const text = await r.text();
+    if (!r.ok) throw uspsError(`USPS suscripciones (${r.status}): ${text.slice(0, 300)}`, r.status);
+    let d = {}; try { d = JSON.parse(text); } catch (_) {}
+    const page = Array.isArray(d.subscriptions) ? d.subscriptions : [];
+    all.push(...page);
+    const total = d.metadata && Number(d.metadata.totalCount);
+    if (page.length < 100 || (Number.isFinite(total) && all.length >= total)) break;
+  }
+  return all;
+}
+function uspsSubSummary(s) {
+  const fp = (s && s.filterProperties) || {};
+  const tn = String(fp.trackingNumber || '');
+  return {
+    id: String(s.subscriptionId || '').slice(0, 80), status: String(s.status || '').slice(0, 20),
+    statusReason: uspsCleanText(s.statusReason, 120), tn: tn ? '…' + tn.slice(-6) : '', mid: fp.MID ? 'MID' : '',
+    ours: String(s.listenerURL || '') === uspsSubListenerUrl(), expira: String(s.expirationTimestamp || '').slice(0, 30),
+  };
+}
+// POST /usps/tracking-subs — { action: 'status' | 'reactivate' } (sesión de admin, solo al apretar).
+async function handleUspsTrackingSubs(body, env, origin) {
+  if (!env.CACUSA_KV) return err('KV no configurado en el Worker', 500, origin);
+  const action = body && body.action === 'reactivate' ? 'reactivate' : 'status';
+  let stats = {};
+  try { stats = JSON.parse(await env.CACUSA_KV.get(USPS_SUB_STATS_KEY) || '{}') || {}; } catch (_) {}
+  const secretOk = !!(await uspsSubSecret(env, false));
+  let locales = 0;
+  try { const l = await env.CACUSA_KV.list({ prefix: 'uspssub:', limit: 1000 }); locales = l.keys.length; } catch (_) {}
+  const base = { listenerURL: uspsSubListenerUrl(), adminEmail: MAIL_FROM_EMAIL, secreto: secretOk, registradas: locales, stats };
+  let subs;
+  try { subs = await uspsWithTokens(env, false, (tok) => uspsSubList(tok), 'suscr estado'); }
+  catch (e) { return ok({ ok: false, ...base, error: String(e && e.message || e).slice(0, 300) }, origin); }
+  const ours = subs.filter(s => s && String(s.listenerURL || '') === uspsSubListenerUrl());
+  const count = (st) => ours.filter(s => String(s.status || '').toUpperCase() === st).length;
+  const resumen = () => ({ total: ours.length, activas: count('ENABLED'), suspendidas: count('SUSPENDED'), desactivadas: count('DISABLED') });
+  if (action === 'status') {
+    return ok({ ok: true, ...base, ...resumen(), otras: subs.length - ours.length,
+      suspendidasLista: ours.filter(s => String(s.status).toUpperCase() === 'SUSPENDED').slice(0, 10).map(uspsSubSummary) }, origin);
+  }
+  // Reactivar: primero las de paquetes que todavía no se entregaron; máx. USPS_SUB_REACTIVATE_MAX.
+  const secret = await uspsSubSecret(env, true);
+  const susp = ours.filter(s => String(s.status || '').toUpperCase() === 'SUSPENDED');
+  const scored = [];
+  for (const s of susp) {
+    const tn = uspsTnClean(s.filterProperties && s.filterProperties.trackingNumber);
+    let rec = null;
+    if (tn) { try { rec = JSON.parse(await env.CACUSA_KV.get(uspsSubKey(tn)) || 'null'); } catch (_) {} }
+    scored.push({ s, delivered: !!(rec && rec.delivered) });
+  }
+  scored.sort((a, b) => Number(a.delivered) - Number(b.delivered));
+  const pick = scored.slice(0, USPS_SUB_REACTIVATE_MAX);
+  const resultados = [];
+  for (const { s } of pick) {
+    const id = String(s.subscriptionId || '');
+    if (!id) continue;
+    try {
+      await uspsWithTokens(env, false, async (tok) => {
+        const g = await fetch(`${USPS_SUBS_BASE}/subscriptions/${encodeURIComponent(id)}`, { headers: { Authorization: `Bearer ${tok}`, Accept: 'application/json' } });
+        const gt = await g.text();
+        if (!g.ok) throw uspsError(`USPS GET suscripción (${g.status}): ${gt.slice(0, 200)}`, g.status);
+        const etag = g.headers.get('ETag') || g.headers.get('etag');
+        if (!etag) throw uspsError('USPS no devolvió ETag', 502);
+        let cur = {}; try { cur = JSON.parse(gt); } catch (_) {}
+        const put = await fetch(`${USPS_SUBS_BASE}/subscriptions/${encodeURIComponent(id)}`, {
+          method: 'PUT',
+          headers: { Authorization: `Bearer ${tok}`, 'Content-Type': 'application/json', Accept: 'application/json', 'If-Match': etag },
+          body: JSON.stringify({
+            listenerURL: uspsSubListenerUrl(), secret,
+            adminNotification: Array.isArray(cur.adminNotification) && cur.adminNotification.length ? cur.adminNotification : [{ email: MAIL_FROM_EMAIL }],
+            filterProperties: cur.filterProperties || s.filterProperties,
+            status: 'ENABLED',
+          }),
+        });
+        const pt = await put.text();
+        if (!put.ok) throw uspsError(`USPS PUT suscripción (${put.status}): ${pt.slice(0, 200)}`, put.status);
+      }, 'suscr reactivar');
+      resultados.push({ id, ok: true });
+      s.status = 'ENABLED';
+    } catch (e) { resultados.push({ id, ok: false, error: String(e && e.message || e).slice(0, 200) }); }
+  }
+  return ok({ ok: true, ...base, ...resumen(), reactivadas: resultados.filter(r => r.ok).length, resultados, quedan: Math.max(0, susp.length - pick.length) }, origin);
+}
+
+// ═══ Ajustes de USPS (cobros extra / reembolsos) por guía (8 dic) ════════════════════════
+// API Adjustments 3.0 (v3.0.8, scope `adjustments`): GET /adjustments/v3/adjustments/{CRID}/
+// {trackingNumber}/{eventType} con eventType CENSUS | DUPLICATES | UNMANIFESTED. Solo aplica a
+// etiquetas USPS Ship (las compradas por la API del panel: labelGeneratedAt), no a Click-N-Ship.
+// postageAdjustment > 0 = pagado de más (REEMBOLSO); < 0 = pagado de menos (COBRO EXTRA).
+// Solo al apretar el botón (3 llamadas). Nada se guarda ni se hace solo.
+const USPS_ADJ_TYPES = ['CENSUS', 'DUPLICATES', 'UNMANIFESTED'];
+function uspsAdjItem(a) {
+  const num = (v) => { const n = Number(v); return Number.isFinite(n) ? Math.round(n * 100) / 100 : null; };
+  const pair = (o) => (o && typeof o === 'object') ? { claimed: num(o.claimed), assessed: num(o.assessed) } : null;
+  return {
+    tipo: String(a.adjustmentSubtype || '').slice(0, 20),
+    monto: num(a.postageAdjustment),
+    estado: String(a.adjustmentStatus || '').slice(0, 20),
+    causas: (Array.isArray(a.details) ? a.details : []).map(x => String(x).slice(0, 40)).slice(0, 12),
+    valores: (Array.isArray(a.pricingCharacteristics) ? a.pricingCharacteristics : []).slice(0, 15).map(p => ({
+      campo: String((p && p.pricingCharacteristic) || '').slice(0, 40), declarado: uspsCleanText(p && p.claimed, 40), medido: uspsCleanText(p && p.assessed, 40) })),
+    totalFranqueo: pair(a.adjustmentTotalPostage),
+    cargos: (Array.isArray(a.fees) ? a.fees : []).slice(0, 8).map(f => ({ nombre: uspsCleanText(f && f.name, 80), declarado: num(f && f.claimedPostage), medido: num(f && f.assessedPostage) })),
+    evaluado: String(a.assessedDateTime || '').slice(0, 30),
+  };
+}
+async function handleUspsAdjustments(body, env, origin) {
+  const id = body && body.orderId;
+  if (id == null) return err('Falta orderId', 400, origin);
+  const order = await orderGet(env, id);
+  if (!order) return err('Pedido no encontrado', 404, origin);
+  if (!order.labelGeneratedAt || !orderHasUspsTracking(order)) return err('Solo para guías compradas por la API del panel (las de Click-N-Ship no tienen ajustes por API).', 400, origin);
+  const crid = String(env.USPS_CRID || '').trim();
+  if (!crid) return err('Falta el secret USPS_CRID en el Worker.', 500, origin);
+  const tn = uspsTnClean(order.tracking);
+  let results;
+  try {
+    results = await uspsWithTokens(env, false, async (tok) => {
+      const out = [];
+      for (const type of USPS_ADJ_TYPES) {
+        const r = await fetch(`${uspsBaseUrl()}/adjustments/v3/adjustments/${encodeURIComponent(crid)}/${encodeURIComponent(tn)}/${type}`, {
+          headers: { Authorization: `Bearer ${tok}`, Accept: 'application/json' },
+        });
+        const text = await r.text();
+        if (r.status === 401) throw uspsError('USPS ajustes (401)', 401);
+        if (r.status === 404) { out.push({ tipo: type, ok: true, items: [] }); continue; }
+        if (!r.ok) { out.push({ tipo: type, ok: false, error: `USPS (${r.status}): ${text.slice(0, 200)}` }); continue; }
+        let d = []; try { d = JSON.parse(text); } catch (_) {}
+        out.push({ tipo: type, ok: true, items: (Array.isArray(d) ? d : []).slice(0, 10).map(uspsAdjItem) });
+      }
+      return out;
+    }, 'ajustes USPS');
+  } catch (e) { return err('No se pudo consultar USPS: ' + String(e && e.message || e).slice(0, 300), 502, origin); }
+  const items = results.flatMap(r => r.items || []);
+  const total = Math.round(items.reduce((s, a) => s + (Number(a.monto) || 0), 0) * 100) / 100;
+  return ok({ ok: true, tracking: tn, hayAjuste: items.length > 0, total, resultados: results, errores: results.filter(r => !r.ok).length }, origin);
+}
+
+// ═══ UserInfo de USPS para el diagnóstico (8 dic) ═════════════════════════════════════════
+// API Userinfo 3.0.4: GET /oauth2-oidc/v3/userinfo con el Bearer de siempre. Devuelve
+// payment_accounts (scope usps:payment_methods: accounts = texto con las cuentas EPS, permits) y
+// mail_owners (scope usps:MIDs: [{crid, mids}]). `contracts` no se devuelve según el spec. Necesita
+// el scope `openid` asignado a la app. Solo al apretar.
+async function handleUspsUserinfo(env, origin) {
+  try {
+    const d = await uspsWithTokens(env, false, async (tok) => {
+      const r = await fetch(`${uspsBaseUrl()}/oauth2-oidc/v3/userinfo`, { headers: { Authorization: `Bearer ${tok}`, Accept: 'application/json' } });
+      const text = await r.text();
+      if (!r.ok) throw uspsError(`USPS userinfo (${r.status}): ${text.slice(0, 300)}`, r.status);
+      try { return JSON.parse(text); } catch (_) { throw uspsError('USPS userinfo: respuesta no es JSON', 502); }
+    }, 'userinfo');
+    const pa = (d && d.payment_accounts && typeof d.payment_accounts === 'object') ? d.payment_accounts : {};
+    const cuentas = uspsCleanText(Array.isArray(pa.accounts) ? pa.accounts.join(', ') : pa.accounts, 300);
+    const permisos = (Array.isArray(pa.permits) ? pa.permits : []).slice(0, 10).map(p => ({ numero: uspsCleanText(p && p.permitNumber, 30), zip: uspsCleanText(p && p.permitZIP, 10) }));
+    const owners = (Array.isArray(d && d.mail_owners) ? d.mail_owners : []).slice(0, 10).map(m => ({ crid: uspsCleanText(m && m.crid, 20), mids: uspsCleanText(m && m.mids, 200) }));
+    const has = (txt, v) => !!v && String(txt).split(/[\s,]+/).includes(String(v).trim());
+    return ok({
+      ok: true, cuentasEps: cuentas, permisos, mailOwners: owners,
+      coincide: {
+        eps: has(cuentas, env.USPS_EPS_ACCOUNT),
+        crid: owners.some(o => o.crid === String(env.USPS_CRID || '').trim()),
+        mid: owners.some(o => has(o.mids, env.USPS_MID)),
+      },
+      campos: Object.keys(d || {}).slice(0, 20),
+    }, origin);
+  } catch (e) { return ok({ ok: false, error: String(e && e.message || e).slice(0, 300) }, origin); }
+}
 
 // ── Token (HMAC-SHA256) ────────────────────────────────────────────────────────
 async function hmac(data, secret) {
