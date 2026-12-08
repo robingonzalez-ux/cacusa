@@ -2598,6 +2598,46 @@ function _intlEnsureQuote(cc) {
       if (ov && ov.classList.contains('open')) renderCheckoutSummary();
     });
 }
+// ─── DÍAS DE ENTREGA EN EE.UU. (8 dic) ───────────────────────
+// USPS Service Standards (cacusa-admin /pub/us-ship-days, Ground Advantage desde nuestro ZIP al de la
+// clienta): días hábiles DESDE EL ENVÍO, no desde la compra (las piezas personalizadas tardan 5–10
+// días hábiles en prepararse). Nunca una fecha prometida, nunca cambia un precio; si USPS no
+// responde, no se muestra nada. Una consulta por ZIP (memoria de la página; el Worker cachea 7 días).
+const _usDays = {};
+function _usDaysZip() {
+  if (_coPaisValue() !== 'US' || _cartAllNoShip()) return '';
+  const z = ((document.getElementById('coZip') || {}).value || '').trim();
+  return /^\d{5}$/.test(z) ? z : '';
+}
+function _usDaysEnsure(zip) {
+  if (!zip || _usDays[zip]) return;
+  const my = _usDays[zip] = { status: 'loading', days: null };
+  fetchT(ADMIN_WORKER_URL + '/pub/us-ship-days', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ zip })
+  }, 6000)
+    .then(r => r.json())
+    .then(d => { if (d && d.ok === true && Number.isInteger(d.days) && d.days >= 1 && d.days <= 30) { my.status = 'ok'; my.days = d.days; } else my.status = 'fail'; })
+    .catch(() => { my.status = 'fail'; })
+    .finally(() => { if (_usDaysZip() === zip) _usDaysRender(); });
+}
+function _usDaysRender() {
+  let el = document.getElementById('coShipDays');
+  if (!el) {
+    const after = document.getElementById('coShipIntl') || document.getElementById('coShipHint');
+    if (!after || !after.parentNode) return;
+    el = document.createElement('p');
+    el.id = 'coShipDays'; el.className = 'co-ship-intl'; el.setAttribute('role', 'note'); el.hidden = true;
+    after.parentNode.insertBefore(el, after.nextSibling);
+  }
+  const zip = _usDaysZip();
+  if (zip) _usDaysEnsure(zip);
+  const st = zip ? _usDays[zip] : null;
+  const n = st && st.status === 'ok' ? st.days : 0;
+  el.hidden = !n;
+  el.textContent = !n ? '' : __LANG === 'en'
+    ? 'Once shipped, arrives in ' + n + (n === 1 ? ' business day' : ' business days') + ' (USPS).'
+    : 'Una vez enviado, llega en ' + n + (n === 1 ? ' día hábil' : ' días hábiles') + ' (USPS).';
+}
 // ¿El checkout internacional queda solo por WhatsApp? (USPS no respondió, o sin país elegido.)
 function _intlWaOnly() {
   const pais = _coPaisValue();
@@ -2611,8 +2651,22 @@ function _intlLoading() {
   const st = _intlState(_coCountryCode()).status;
   return st === 'loading' || st === 'idle' || st === 'nocountry';
 }
-function _intlNoteText(service) {
-  return (service ? service + '. ' : '') + (__LANG === 'en'
+// Días estimados de USPS (8 dic, International Service Standards vía /pub/intl-ship-quote): EN tal
+// cual lo manda USPS; ES traducido desde los números (si no se entienden, no se muestra nada).
+function _intlDaysText(d) {
+  if (!d) return '';
+  if (__LANG === 'en' && typeof d.deliveryMessage === 'string' && d.deliveryMessage) return d.deliveryMessage.slice(0, 160);
+  const dd = d.deliveryDays;
+  if (!dd || !Number.isInteger(dd.min) || !Number.isInteger(dd.max) || dd.min < 1 || dd.max < dd.min) return '';
+  const n = dd.min === dd.max ? String(dd.min) : dd.min + '-' + dd.max;
+  const one = dd.max === 1;
+  return __LANG === 'en'
+    ? 'Estimated delivery in ' + n + (dd.business ? ' business' : '') + (one ? ' day' : ' days')
+    : 'Entrega estimada en ' + n + (one ? ' día' : ' días') + (dd.business ? (one ? ' hábil' : ' hábiles') : '');
+}
+function _intlNoteText(service, days) {
+  const head = [service, days].filter(Boolean).join(' — ');
+  return (head ? head + '. ' : '') + (__LANG === 'en'
     ? "Estimated international shipping. The final cost may vary depending on the shipping date and the package's actual weight; if it changes, we'll contact you before shipping."
     : 'Envío internacional estimado. El costo final puede variar según la fecha de envío y el peso real del paquete; si cambia, te contactamos antes de enviar.');
 }
@@ -2731,7 +2785,7 @@ function _shippingFor(pais, base) {
   // Mientras se calcula: loading (no se puede pagar). Sin precio: por cotizar por WhatsApp.
   if (!none && _isQuoteCountry(pais)) {
     const st = _intlState(pais === 'OTHER' ? _coCountryCode() : pais);
-    if (st.status === 'ok') return { cost: st.data.amount, free: false, quote: false, none: false, intl: true, service: st.data.service || '' };
+    if (st.status === 'ok') return { cost: st.data.amount, free: false, quote: false, none: false, intl: true, service: st.data.service || '', days: _intlDaysText(st.data) };
     if (st.status === 'nocountry') return { cost: 0, free: false, quote: false, none: false, intl: true, loading: true, nocountry: true };
     if (st.status === 'loading' || st.status === 'idle') return { cost: 0, free: false, quote: false, none: false, intl: true, loading: true };
     return { cost: 0, free: false, quote: true, none: false, intl: true };
@@ -3014,10 +3068,11 @@ function renderCheckoutSummary() {
   if (shipIntl) {
     const showIntl = !!(_ship.intl && !_ship.quote && !_ship.loading);
     shipIntl.hidden = !showIntl;
-    shipIntl.textContent = showIntl ? _intlNoteText(_ship.service) + ' ' + (_en
+    shipIntl.textContent = showIntl ? _intlNoteText(_ship.service, _ship.days) + ' ' + (_en
       ? 'Free shipping from $' + SHIPPING.freeThreshold.toFixed(0) + ' applies to the U.S. only.'
       : 'El envío gratis desde $' + SHIPPING.freeThreshold.toFixed(0) + ' aplica solo en EE.UU.') + (_cpIsFreeShip() ? (_en ? ' The free shipping code does not apply to international orders.' : ' El código de envío gratis no aplica a envíos internacionales.') : '') : '';
   }
+  _usDaysRender();
   _syncIntlMode();
   const taxLine = document.getElementById('coTaxLine');
   if (taxAmt > 0) {
