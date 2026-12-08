@@ -525,6 +525,7 @@ export default {
       if (path.endsWith('/order/label'))    return await handleOrderLabelGet(body, env, allowOrigin);
       if (path.endsWith('/usps/schedule-pickup')) return await handleUspsSchedulePickup(body, env, allowOrigin, ctx, session);
       if (path.endsWith('/usps/cancel-pickup')) return await handleUspsCancelPickup(body, env, allowOrigin, session, ctx);
+      if (path.endsWith('/usps/intl-test')) return await handleUspsIntlTest(body, env, allowOrigin);
       if (path.endsWith('/usps/address-check')) return await handleUspsAddressCheck(body, env, allowOrigin, session, ctx);
       if (path.endsWith('/order/entrega-undo')) return await handleEntregaUndo(body, env, allowOrigin, session, ctx);
       if (path.endsWith('/order/usps-notify')) return await handleUspsNotifyRetry(body, env, allowOrigin, ctx);
@@ -9183,6 +9184,34 @@ function intlChooseService(options, pkg, valueCents) {
   cands.sort((a, b) => (a.cents - b.cents) || (a.mailClass === INTL_FC ? -1 : 1));
   return cands[0];
 }
+// POST /usps/intl-test { country, pieces? } (sesión) — 8 dic: diagnóstico. Consulta USPS sin caché y
+// devuelve el estado HTTP, el error crudo (recortado) y las opciones que entiende el parser, para
+// saber por qué el checkout no pudo cotizar (permiso 403, campo 400, o ninguna opción usable).
+async function handleUspsIntlTest(body, env, origin) {
+  const cc = String((body && body.country) || '').toUpperCase();
+  if (!intlCountryOk(cc)) return err('País no válido para envío internacional', 400, origin);
+  const n = Math.max(1, Math.min(INTL_MAX_PIECES, parseInt(body && body.pieces, 10) || 1));
+  const catalog = await fetchCatalogForOrderValidation();
+  if (!catalog) return err('No se pudo leer el catálogo', 502, origin);
+  const pkg = intlPackageFor(n, intlBasePackage(catalog.shipping));
+  let fromZip = '';
+  try { fromZip = String(JSON.parse(env.USPS_FROM_ADDRESS || '{}').ZIPCode || '').trim().split('-')[0]; } catch (_) {}
+  const query = { originZIPCode: fromZip, destinationCountryCode: cc, weight: Math.round((pkg.weightOz / 16) * 10000) / 10000,
+    length: pkg.lengthIn, width: pkg.widthIn, height: pkg.heightIn, mailClass: 'ALL', priceType: 'COMMERCIAL', mailingDate: intlTodayEt() };
+  let status = 0, raw = '', options = [], error = '';
+  try {
+    await uspsWithTokens(env, false, async (token) => {
+      const r = await fetch(`${uspsBaseUrl()}${INTL_PRICES_PATH}`, { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify(query) });
+      status = r.status; raw = await r.text();
+    }, 'intl-test');
+    if (status >= 200 && status < 300) { try { options = intlParseRateList(JSON.parse(raw)); } catch (e) { error = 'respuesta no es JSON'; } }
+  } catch (e) { error = String((e && e.message) || e).slice(0, 300); }
+  const best = options.length ? intlChooseService(options, pkg, 0) : null;
+  return ok({ ok: status >= 200 && status < 300 && !!best, status, error, paquete: pkg, consulta: { ...query, originZIPCode: fromZip ? fromZip.slice(0, 3) + '**' : '' },
+    opciones: options.slice(0, 12).map(o => ({ servicio: o.mailClass, precio: (o.cents / 100).toFixed(2), producto: o.productName || '' })),
+    elegido: best ? { servicio: best.mailClass, precio: (best.cents / 100).toFixed(2) } : null,
+    respuesta: status >= 200 && status < 300 ? '' : raw.slice(0, 800) }, origin);
+}
 // Cotización completa. Devuelve { ok:true, ... } o { ok:false, code } (nunca lanza).
 async function intlShipQuote(env, { country, pieces, valueCents }) {
   const cc = String(country || '').toUpperCase();
@@ -9597,17 +9626,19 @@ async function handleUspsTrackingWebhook(request, env, ctx) {
   return done();
 }
 // Lista las suscripciones de la cuenta en USPS (máx. 3 páginas de 100).
-async function uspsSubList(tok) {
+// 8 dic: en producción USPS responde 400 "One or more required field(s) are missing" al GET sin
+// filtros (el spec los marca opcionales). Se consulta por NUESTROS números de tracking (los que
+// tienen registro uspssub:<tn>), de a 20 por llamada. Sin números registrados no se llama a USPS.
+async function uspsSubList(tok, tns) {
   const all = [];
-  for (let offset = 0; offset < 300; offset += 100) {
-    const r = await fetch(`${USPS_SUBS_BASE}/subscriptions?limit=100&offset=${offset}`, { headers: { Authorization: `Bearer ${tok}`, Accept: 'application/json' } });
+  const list = (Array.isArray(tns) ? tns : []).filter(Boolean).slice(0, 200);
+  for (let i = 0; i < list.length; i += 20) {
+    const chunk = list.slice(i, i + 20);
+    const r = await fetch(`${USPS_SUBS_BASE}/subscriptions?trackingNumber=${encodeURIComponent(chunk.join(','))}&limit=100`, { headers: { Authorization: `Bearer ${tok}`, Accept: 'application/json' } });
     const text = await r.text();
     if (!r.ok) throw uspsError(`USPS suscripciones (${r.status}): ${text.slice(0, 300)}`, r.status);
     let d = {}; try { d = JSON.parse(text); } catch (_) {}
-    const page = Array.isArray(d.subscriptions) ? d.subscriptions : [];
-    all.push(...page);
-    const total = d.metadata && Number(d.metadata.totalCount);
-    if (page.length < 100 || (Number.isFinite(total) && all.length >= total)) break;
+    if (Array.isArray(d.subscriptions)) all.push(...d.subscriptions);
   }
   return all;
 }
@@ -9627,11 +9658,12 @@ async function handleUspsTrackingSubs(body, env, origin) {
   let stats = {};
   try { stats = JSON.parse(await env.CACUSA_KV.get(USPS_SUB_STATS_KEY) || '{}') || {}; } catch (_) {}
   const secretOk = !!(await uspsSubSecret(env, false));
-  let locales = 0;
-  try { const l = await env.CACUSA_KV.list({ prefix: 'uspssub:', limit: 1000 }); locales = l.keys.length; } catch (_) {}
+  let locales = 0, tns = [];
+  try { const l = await env.CACUSA_KV.list({ prefix: 'uspssub:', limit: 1000 }); locales = l.keys.length; tns = l.keys.map(k => String(k.name).slice('uspssub:'.length)); } catch (_) {}
   const base = { listenerURL: uspsSubListenerUrl(), adminEmail: MAIL_FROM_EMAIL, secreto: secretOk, registradas: locales, stats };
   let subs;
-  try { subs = await uspsWithTokens(env, false, (tok) => uspsSubList(tok), 'suscr estado'); }
+  if (!tns.length) subs = [];
+  else try { subs = await uspsWithTokens(env, false, (tok) => uspsSubList(tok, tns), 'suscr estado'); }
   catch (e) { return ok({ ok: false, ...base, error: String(e && e.message || e).slice(0, 300) }, origin); }
   const ours = subs.filter(s => s && String(s.listenerURL || '') === uspsSubListenerUrl());
   const count = (st) => ours.filter(s => String(s.status || '').toUpperCase() === st).length;
