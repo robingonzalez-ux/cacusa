@@ -9047,9 +9047,11 @@ async function runAutoEmails(env, { dryRun = false, subreqMax = AUTO_MAIL_SUBREQ
 //                                   cobrar. cacusa-square nunca usa el precio que manda el navegador.
 // Las 2 rutas devuelven lo mismo para (país, piezas, valor) porque las 2 leen la misma caché de KV.
 // Endpoint: /base-rates-list/search con mailClass 'ALL' (UNA llamada trae First-Class y Priority);
-// se descartan tarifas planas (cajas/sobres Flat Rate), ECOMPRO, entrada en un International
-// Service Center (ISC: es para quien deja la carga en el centro internacional, no en una oficina)
-// y categorías de carta/sobre (LETTERS/CARDS/FLATS: mandamos una cajita).
+// se descartan tarifas planas (cajas/sobres Flat Rate), ECOMPRO y categorías de carta/sobre
+// (LETTERS/CARDS/FLATS: mandamos una cajita). Entrada en un International Service Center (ISC):
+// se prefieren las tarifas sin ISC (destinationEntryFacilityType NONE); si USPS solo devuelve
+// tarifas ISC (8 dic: la respuesta real a México vino así y el filtro anterior las descartaba
+// TODAS → "no pudimos calcular"), se usan esas — es un precio estimado de todos modos.
 const INTL_PRICES_PATH = '/international-prices/v3/base-rates-list/search';
 const INTL_FC = 'FIRST-CLASS_PACKAGE_INTERNATIONAL_SERVICE';
 const INTL_PMI = 'PRIORITY_MAIL_INTERNATIONAL';
@@ -9114,7 +9116,7 @@ function intlTodayEt() {
 // Lee la respuesta de /base-rates-list/search (InternationalRateListQueryResult): la opción más
 // barata de cada servicio permitido. Solo campos del spec (rateOptions[].totalBasePrice / rates[]).
 function intlParseRateList(d) {
-  const best = {};
+  const best = {}, bestIsc = {};
   const opts = (d && Array.isArray(d.rateOptions)) ? d.rateOptions : [];
   for (const opt of opts) {
     const rates = (opt && Array.isArray(opt.rates)) ? opt.rates : [];
@@ -9123,15 +9125,16 @@ function intlParseRateList(d) {
     if (mc !== INTL_FC && mc !== INTL_PMI) continue;
     if (rates.some(r => String(r.mailClass || '') !== mc
       || INTL_SKIP_RATE_INDICATORS.has(String(r.rateIndicator || '').toUpperCase())
-      || String(r.destinationEntryFacilityType || '') === 'INTERNATIONAL_SERVICE_CENTER'
       || INTL_SKIP_PROCESSING.has(String(r.processingCategory || '').toUpperCase()))) continue;
     const price = Number(opt.totalBasePrice != null ? opt.totalBasePrice : rates.reduce((s, r) => s + (Number(r.price) || 0), 0));
     const cents = Math.round(price * 100);
     if (!Number.isFinite(cents) || cents <= 0 || cents > 100000) continue;
-    if (!best[mc] || cents < best[mc].cents) {
+    const isc = rates.some(r => String(r.destinationEntryFacilityType || '') === 'INTERNATIONAL_SERVICE_CENTER');
+    const bucket = isc ? bestIsc : best;
+    if (!bucket[mc] || cents < bucket[mc].cents) {
       const r0 = rates[0];
-      best[mc] = {
-        mailClass: mc, cents,
+      bucket[mc] = {
+        mailClass: mc, cents, isc,
         rateIndicator: String(r0.rateIndicator || '').slice(0, 4),
         processingCategory: String(r0.processingCategory || '').slice(0, 30),
         zone: String(r0.zone || '').slice(0, 4),
@@ -9140,10 +9143,20 @@ function intlParseRateList(d) {
       };
     }
   }
-  return Object.values(best);
+  const none = Object.values(best);
+  return none.length ? none : Object.values(bestIsc);
+}
+// Resumen sin datos personales de lo que devolvió USPS (para el diagnóstico del panel).
+function intlRateSummary(d) {
+  const opts = (d && Array.isArray(d.rateOptions)) ? d.rateOptions : [];
+  return opts.slice(0, 40).map(o => {
+    const r = (o && Array.isArray(o.rates) && o.rates[0]) || {};
+    return [r.mailClass, r.rateIndicator, r.processingCategory, r.destinationEntryFacilityType, o && o.totalBasePrice]
+      .map(v => String(v == null ? '' : v).slice(0, 45)).join(' | ');
+  });
 }
 async function intlFetchOptions(env, cc, pkg) {
-  const key = `intlrate:v1:${cc}:${pkg.weightOz}:${pkg.lengthIn}x${pkg.widthIn}x${pkg.heightIn}`;
+  const key = `intlrate:v2:${cc}:${pkg.weightOz}:${pkg.lengthIn}x${pkg.widthIn}x${pkg.heightIn}`;
   if (env.CACUSA_KV) {
     const raw = await env.CACUSA_KV.get(key);
     if (raw) { try { const c = JSON.parse(raw); if (c && Array.isArray(c.options)) return { options: c.options, cached: true, at: c.at }; } catch (_) {} }
@@ -9198,17 +9211,18 @@ async function handleUspsIntlTest(body, env, origin) {
   try { fromZip = String(JSON.parse(env.USPS_FROM_ADDRESS || '{}').ZIPCode || '').trim().split('-')[0]; } catch (_) {}
   const query = { originZIPCode: fromZip, destinationCountryCode: cc, weight: Math.round((pkg.weightOz / 16) * 10000) / 10000,
     length: pkg.lengthIn, width: pkg.widthIn, height: pkg.heightIn, mailClass: 'ALL', priceType: 'COMMERCIAL', mailingDate: intlTodayEt() };
-  let status = 0, raw = '', options = [], error = '';
+  let status = 0, raw = '', options = [], error = '', resumen = [];
   try {
     await uspsWithTokens(env, false, async (token) => {
       const r = await fetch(`${uspsBaseUrl()}${INTL_PRICES_PATH}`, { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify(query) });
       status = r.status; raw = await r.text();
     }, 'intl-test');
-    if (status >= 200 && status < 300) { try { options = intlParseRateList(JSON.parse(raw)); } catch (e) { error = 'respuesta no es JSON'; } }
+    if (status >= 200 && status < 300) { try { const j = JSON.parse(raw); options = intlParseRateList(j); resumen = intlRateSummary(j); } catch (e) { error = 'respuesta no es JSON'; } }
   } catch (e) { error = String((e && e.message) || e).slice(0, 300); }
   const best = options.length ? intlChooseService(options, pkg, 0) : null;
   return ok({ ok: status >= 200 && status < 300 && !!best, status, error, paquete: pkg, consulta: { ...query, originZIPCode: fromZip ? fromZip.slice(0, 3) + '**' : '' },
-    opciones: options.slice(0, 12).map(o => ({ servicio: o.mailClass, precio: (o.cents / 100).toFixed(2), producto: o.productName || '' })),
+    opciones: options.slice(0, 12).map(o => ({ servicio: o.mailClass, precio: (o.cents / 100).toFixed(2), producto: o.productName || '', isc: !!o.isc })),
+    resumen,
     elegido: best ? { servicio: best.mailClass, precio: (best.cents / 100).toFixed(2) } : null,
     respuesta: status >= 200 && status < 300 ? '' : raw.slice(0, 800) }, origin);
 }
