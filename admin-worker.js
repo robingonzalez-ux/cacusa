@@ -9088,8 +9088,11 @@ const INTL_NOT_INTL = new Set(['US', 'EC', 'PR', 'GU', 'VI', 'AS', 'MP', 'UM', '
 const INTL_SKIP_RATE_INDICATORS = new Set(['E4', 'E6', 'E7', 'FA', 'FB', 'FE', 'FP', 'FS', 'PL', 'EP', 'HA', 'HB', 'HE', 'HL', 'HP', 'HS']);
 const INTL_SKIP_PROCESSING = new Set(['LETTERS', 'CARDS', 'FLATS']);
 
+// 8 dic: sin envío por sanciones de EE.UU. (embargo: Cuba, Irán, Corea del Norte, Siria; joyería es
+// "artículo de lujo" con exportación prohibida a Rusia y Bielorrusia). Misma lista en app.js.
+const INTL_BLOCKED = new Set(['CU', 'IR', 'KP', 'SY', 'RU', 'BY']);
 function intlCountryOk(cc) {
-  return typeof cc === 'string' && /^[A-Z]{2}$/.test(cc) && !INTL_NOT_INTL.has(cc);
+  return typeof cc === 'string' && /^[A-Z]{2}$/.test(cc) && !INTL_NOT_INTL.has(cc) && !INTL_BLOCKED.has(cc);
 }
 function intlBasePackage(shippingCfg) {
   const p = (shippingCfg && shippingCfg.uspsDefaultPackage) || {};
