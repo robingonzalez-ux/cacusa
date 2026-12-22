@@ -5,9 +5,9 @@
 
 ## Sobre la marca / About the brand
 
-CACUSA by Taitus fabrica joyas artesanales únicas hechas a mano con <!--LLMS:MATERIALS_BRAND_ES-->plata 925 (plata de ley), baño de oro 18k, gold filled 18k, baño de rodio y acero inoxidable<!--/LLMS:MATERIALS_BRAND_ES-->. Cada pieza puede personalizarse con nombres, iniciales, fechas o mensajes especiales — el cliente escribe por WhatsApp qué quiere y cómo lo quiere, y recibe el precio final por ese medio.
+CACUSA by Taitus fabrica joyas artesanales únicas hechas a mano con <!--LLMS:MATERIALS_BRAND_ES-->plata 925 (plata de ley), baño de oro 18k, gold filled 18k, baño de rodio, hilo y acero inoxidable<!--/LLMS:MATERIALS_BRAND_ES-->. Cada pieza puede personalizarse con nombres, iniciales, fechas o mensajes especiales — el cliente escribe por WhatsApp qué quiere y cómo lo quiere, y recibe el precio final por ese medio.
 
-CACUSA by Taitus handcrafts unique jewelry in <!--LLMS:MATERIALS_BRAND_EN-->925 sterling silver, 18k gold plating, 18k gold filled, rhodium plating, and stainless steel<!--/LLMS:MATERIALS_BRAND_EN-->. Each piece can be personalized with names, initials, dates, or special messages — the customer messages CACUSA on WhatsApp with what they want and how, and receives the final price there.
+CACUSA by Taitus handcrafts unique jewelry in <!--LLMS:MATERIALS_BRAND_EN-->925 sterling silver, 18k gold plating, 18k gold filled, rhodium plating, woven thread, and stainless steel<!--/LLMS:MATERIALS_BRAND_EN-->. Each piece can be personalized with names, initials, dates, or special messages — the customer messages CACUSA on WhatsApp with what they want and how, and receives the final price there.
 
 ## Productos / Products
 
@@ -24,6 +24,7 @@ CACUSA by Taitus handcrafts unique jewelry in <!--LLMS:MATERIALS_BRAND_EN-->925 
 - Baño de oro 18k / 18k gold plating
 - Gold filled 18k (más grueso y duradero que el baño de oro) / 18k gold filled (thicker and more durable than gold plating)
 - Baño de rodio / Rhodium plating
+- Hilo (pulseras tejidas) / Woven thread (woven bracelets)
 - Acero inoxidable hipoalergénico / Hypoallergenic stainless steel
 <!--/LLMS:MATERIALS_LIST-->
 
