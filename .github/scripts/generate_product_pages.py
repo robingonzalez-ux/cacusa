@@ -216,6 +216,7 @@ MATERIAL_EN = {
     "acero inoxidable": "Stainless steel",
     "gold filled": "Gold filled",
     "baño de rodio": "Rhodium plating",
+    "hilo": "Woven thread",
     "plata 925": "925 silver",
     "plata 925 con un baño de oro de 18k": "925 silver with 18k gold plating",
 }
