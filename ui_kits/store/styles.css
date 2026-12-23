@@ -337,8 +337,8 @@ nav{position:sticky;top:0;z-index:400;background:rgba(254,248,255,.96);backdrop-
 .co-si-custom{font-family:var(--fu);font-size:11px;color:var(--pink)}
 .co-si-price{font-family:var(--fu);font-size:13px;font-weight:600;color:var(--ink-mid);margin-left:auto;white-space:nowrap}
 .co-totals{margin-top:16px}
-.co-line{display:flex;justify-content:space-between;font-family:var(--fu);font-size:13px;color:var(--ink-muted);margin-bottom:10px}
-.co-line strong{font-weight:600;color:var(--ink)}
+.co-line{display:flex;justify-content:space-between;gap:12px;font-family:var(--fu);font-size:13px;color:var(--ink-muted);margin-bottom:10px}
+.co-line strong{font-weight:600;color:var(--ink);text-align:right;flex-shrink:0}
 .co-ship-hint{font-family:var(--fu);font-size:13px;color:var(--ink);margin:-4px 0 10px}
 .co-ship-hint:empty{display:none}
 .co-total{display:flex;justify-content:space-between;font-family:var(--fu);font-size:16px;font-weight:700;color:var(--ink);padding-top:14px;border-top:1.5px solid var(--ink-light);margin-top:6px}
