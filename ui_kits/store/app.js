@@ -2697,7 +2697,11 @@ function _intlTaxText(cc) {
   const en = __LANG === 'en';
   const st = _intlState(cc);
   const pct = st.status === 'ok' ? Number(st.data.feePct) || 0 : 0;
-  const fee = !pct ? '' : en ? ' International charges include a ' + pct + '% handling fee for card payment.' : ' Los cargos internacionales incluyen ' + pct + '% de gestión por pago con tarjeta.';
+// El 4% va en lo que se cobra: envío siempre; aranceles solo si USPS los cotizó.
+  const both = pct && st.data.dutiesCents > 0;
+  const fee = !pct ? '' : both
+    ? (en ? ' Shipping and duties include a ' + pct + '% handling fee for card payment.' : ' El envío y los aranceles incluyen ' + pct + '% de gestión por pago con tarjeta.')
+    : (en ? ' Only the shipping price includes a ' + pct + '% handling fee for card payment.' : ' Solo el precio del envío incluye ' + pct + '% de gestión por pago con tarjeta.');
   // Con la cotización en camino todavía no se sabe si USPS dará los aranceles: no se afirma nada.
   if (INTL_DDP_REQUIRED.includes(cc) && (st.status !== 'ok' && st.status !== 'fail'))
     return en ? 'Prepaid duties: USPS requires import duties and taxes to be prepaid for this country.' : 'Aranceles prepagados: USPS exige pagar por adelantado los aranceles e impuestos de importación de este país.';
