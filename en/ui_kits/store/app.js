@@ -2587,7 +2587,7 @@ function _intlEnsureQuote(cc) {
   fetchT(ADMIN_WORKER_URL + '/pub/intl-ship-quote', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ country: cc, pieces: _intlPieces(), valueCents: _intlValueCents() })
-  }, 9000)
+  }, 14000)
     .then(r => r.json())
     .then(d => {
       if (_intlQ !== my) return;
@@ -2673,6 +2673,13 @@ const INTL_DDP_REQUIRED = 'AT BE DK EE FI FR GP GF MQ AD RE YT DE IT LU MT MC NL
 function _intlTaxText(cc) {
   if (!cc) return '';
   const en = __LANG === 'en';
+  const st = _intlState(cc);
+  // Con la cotización en camino todavía no se sabe si USPS dará los aranceles: no se afirma nada.
+  if (INTL_DDP_REQUIRED.includes(cc) && (st.status !== 'ok' && st.status !== 'fail'))
+    return en ? 'Prepaid duties: USPS requires import duties and taxes to be prepaid for this country.' : 'Aranceles prepagados: USPS exige pagar por adelantado los aranceles e impuestos de importación de este país.';
+  if (st.status === 'ok' && st.data.dutiesCents > 0)
+    return en ? 'Prepaid duties: USPS requires import duties and taxes to be prepaid for this country. This total already includes them as an estimate.'
+      : 'Aranceles prepagados: USPS exige pagar por adelantado los aranceles e impuestos de importación de este país. Este total ya los incluye como valor estimado.';
   return INTL_DDP_REQUIRED.includes(cc)
     ? (en ? 'Prepaid duties: USPS requires import duties and taxes to be prepaid for this country. They are not included in this total yet: we will confirm the amount you need to pay before shipping.'
       : 'Aranceles prepagados: USPS exige pagar por adelantado los aranceles e impuestos de importación de este país. Todavía no están incluidos en este total: te confirmamos el monto que debes pagar antes de enviar.')
@@ -2802,7 +2809,7 @@ function _shippingFor(pais, base) {
   // Mientras se calcula: loading (no se puede pagar). Sin precio: por cotizar por WhatsApp.
   if (!none && _isQuoteCountry(pais)) {
     const st = _intlState(pais === 'OTHER' ? _coCountryCode() : pais);
-    if (st.status === 'ok') return { cost: st.data.amount, free: false, quote: false, none: false, intl: true, service: st.data.service || '', days: _intlDaysText(st.data) };
+    if (st.status === 'ok') return { cost: st.data.amount, duties: (Number.isInteger(st.data.dutiesCents) && st.data.dutiesCents > 0 && st.data.dutiesCents < st.data.cents) ? st.data.dutiesCents / 100 : 0, free: false, quote: false, none: false, intl: true, service: st.data.service || '', days: _intlDaysText(st.data) };
     if (st.status === 'nocountry') return { cost: 0, free: false, quote: false, none: false, intl: true, loading: true, nocountry: true };
     if (st.status === 'loading' || st.status === 'idle') return { cost: 0, free: false, quote: false, none: false, intl: true, loading: true };
     return { cost: 0, free: false, quote: true, none: false, intl: true };
@@ -3071,8 +3078,14 @@ function renderCheckoutSummary() {
     : _ship.nocountry ? (_en ? 'Choose your country' : 'Elige tu país')
     : _ship.loading ? (_en ? 'Calculating…' : 'Calculando…')
     : _ship.quote ? (_en ? 'Quoted on WhatsApp' : 'Se cotiza por WhatsApp')
-    : _ship.intl ? '$' + shippingCost.toFixed(2) + (_en ? ' (estimated)' : ' (estimado)')
+    : _ship.intl ? '$' + (shippingCost - (_ship.duties || 0)).toFixed(2) + (_en ? ' (estimated)' : ' (estimado)')
     : (free ? t('store.coFree', 'Gratis') : '$' + shippingCost.toFixed(2));
+  // Aranceles prepagados (23 dic): van dentro de `cost` (lo que se cobra) y se muestran aparte.
+  const dutyLine = document.getElementById('coDutyLine');
+  if (dutyLine) {
+    dutyLine.hidden = !(_ship.duties > 0);
+    document.getElementById('coAranceles').textContent = _ship.duties > 0 ? '$' + _ship.duties.toFixed(2) + (_en ? ' (estimated)' : ' (estimado)') : '';
+  }
   const shipHint = document.getElementById('coShipHint');
   if (shipHint) shipHint.textContent = _ship.none ? (_en ? 'Your order has no shipping charge.' : 'Tu pedido no lleva costo de envío.')
     : _ship.nocountry ? ''
@@ -3510,9 +3523,9 @@ document.getElementById('payBtn').addEventListener('click', async () => {
       _e.friendly = true; throw _e;
     }
     if (data && data.code === 'SHIPPING_CHANGED' && Number.isInteger(data.shippingCents) && _intlQ.data) {
-      _intlQ.data = { ..._intlQ.data, cents: data.shippingCents, amount: data.shippingCents / 100 };
+      _intlQ = { key: '', status: 'idle', data: null }; // vuelve a pedirla: trae envío y aranceles nuevos
       renderCheckoutSummary();
-      const _e = new Error(__LANG === 'en' ? 'The shipping cost was updated to $' + (data.shippingCents / 100).toFixed(2) + '. Review the total and pay again' : 'El costo de envío se actualizó a $' + (data.shippingCents / 100).toFixed(2) + '. Revisa el total y vuelve a pagar');
+      const _e = new Error(__LANG === 'en' ? 'The shipping and duties cost was updated to $' + (data.shippingCents / 100).toFixed(2) + '. Review the total and pay again' : 'El costo de envío y aranceles se actualizó a $' + (data.shippingCents / 100).toFixed(2) + '. Revisa el total y vuelve a pagar');
       _e.friendly = true; throw _e;
     }
 
