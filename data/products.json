@@ -1,6 +1,6 @@
 {
   "version": "1.0",
-  "lastUpdated": "2026-12-23T13:43:06.408Z",
+  "lastUpdated": "2026-12-23T19:22:49.078Z",
   "updatedBy": "robin.gonzalez",
   "whatsapp": "+17867375336",
   "config": {
@@ -533,7 +533,8 @@
         "1798027903542",
         "1798030991881",
         "1798031660478",
-        "1798033382950"
+        "1798033382950",
+        "1798053765665"
       ]
     },
     "campaign": {
@@ -556,7 +557,7 @@
     },
     "skuSeq": {
       "AN": 33,
-      "PU": 39,
+      "PU": 40,
       "HO": 2,
       "CA": 24,
       "EC": 1,
@@ -1282,10 +1283,10 @@
         1781473015877,
         1789834120184,
         1788449850640,
+        1798033382950,
         1789854774028,
         1789854982063,
-        1786330341098,
-        1789840143477
+        1786330341098
       ],
       "talla": "Ajustable"
     },
@@ -2309,11 +2310,11 @@
         1798031660478,
         1783440355036,
         1781977774245,
+        1798033382950,
         1798027762099,
         1798023886503,
         1798029985253,
-        1781878560407,
-        1798027408187
+        1781878560407
       ]
     },
     {
@@ -2830,11 +2831,11 @@
         1788107453046,
         1781885110437,
         1781884881874,
+        1798033382950,
         1788923140476,
         1781875334358,
         1781885197196,
-        1789831746751,
-        1781885271521
+        1789831746751
       ]
     },
     {
@@ -4585,13 +4586,13 @@
       "sku": "PU036",
       "similar": [
         1798026478088,
+        1798033382950,
         1798027762099,
         1798030991881,
         1798026548663,
         1798031660478,
         1798026872790,
-        1798023589527,
-        1798027903542
+        1798023589527
       ]
     },
     {
@@ -4619,14 +4620,14 @@
       "promo": null,
       "sku": "PU037",
       "similar": [
+        1798033382950,
         1798026548663,
         1798029985253,
         1798026872790,
         1798031660478,
         1798026478088,
         1798027762099,
-        1798023589527,
-        1798027408187
+        1798023589527
       ]
     },
     {
@@ -4654,14 +4655,14 @@
       "promo": null,
       "sku": "PU038",
       "similar": [
+        1798033382950,
         1798029985253,
         1798030991881,
         1798026548663,
         1798027762099,
         1798026478088,
         1798023589527,
-        1786328384393,
-        1798026872790
+        1786328384393
       ]
     },
     {
@@ -4687,7 +4688,42 @@
       ],
       "id": 1798033382950,
       "promo": null,
-      "sku": "PU039"
+      "sku": "PU039",
+      "similar": [
+        1798030991881,
+        1798029985253,
+        1798031660478,
+        1798026478088,
+        1798026548663,
+        1798027762099,
+        1798026872790,
+        1798023589527
+      ]
+    },
+    {
+      "name": "Pulsera de cuerda roja con dije de madre e hijo plateado",
+      "name_en": "Red Cord Bracelet with Silver Mother and Child Charm",
+      "category": "Pulseras",
+      "price": 25,
+      "oldPrice": null,
+      "img": "collar",
+      "color": "rose",
+      "tag": null,
+      "description": "Pulsera ajustable tejida en cuerda roja, con un dije plateado en forma de flor que enmarca la silueta de una madre abrazando a su hijo. Es una pieza de amor y protección para llevar todos los días, sola o combinada con tus otras pulseras. Un detalle especial para regalar a una mamá o a quien tiene un vínculo muy cercano con sus hijos.",
+      "description_en": "Adjustable red cord bracelet with a silver flower-shaped charm framing the silhouette of a mother embracing her child. It is a piece of love and protection to wear every day, alone or stacked with your other bracelets. A special gift for a mom or for someone with a very close bond with their children.",
+      "personalized": false,
+      "available": true,
+      "imageUrl": "https://cacusabytaitus.com/ui_kits/store/images/1798053467724_e7a7e54e_413a_47f4_9ca4_2e804f2bcf9e_jpe.webp",
+      "focalX": 50,
+      "focalY": 50,
+      "zoom": 1,
+      "material": "Hilo",
+      "images": [
+        "https://cacusabytaitus.com/ui_kits/store/images/1798053710056_47fb3740_a1dc_4467_92ed_cc45a79f58c3_jpe.webp"
+      ],
+      "id": 1798053765665,
+      "promo": null,
+      "sku": "PU040"
     }
   ],
   "combos": []
