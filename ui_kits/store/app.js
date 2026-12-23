@@ -2696,17 +2696,19 @@ function _intlTaxText(cc) {
   if (!cc) return '';
   const en = __LANG === 'en';
   const st = _intlState(cc);
+  const pct = st.status === 'ok' ? Number(st.data.feePct) || 0 : 0;
+  const fee = !pct ? '' : en ? ' International charges include a ' + pct + '% handling fee for card payment.' : ' Los cargos internacionales incluyen ' + pct + '% de gestión por pago con tarjeta.';
   // Con la cotización en camino todavía no se sabe si USPS dará los aranceles: no se afirma nada.
   if (INTL_DDP_REQUIRED.includes(cc) && (st.status !== 'ok' && st.status !== 'fail'))
     return en ? 'Prepaid duties: USPS requires import duties and taxes to be prepaid for this country.' : 'Aranceles prepagados: USPS exige pagar por adelantado los aranceles e impuestos de importación de este país.';
   if (st.status === 'ok' && st.data.dutiesCents > 0)
-    return en ? 'Prepaid duties: USPS requires import duties and taxes to be prepaid for this country. This total already includes them as an estimate.'
-      : 'Aranceles prepagados: USPS exige pagar por adelantado los aranceles e impuestos de importación de este país. Este total ya los incluye como valor estimado.';
-  return INTL_DDP_REQUIRED.includes(cc)
+    return en ? 'Prepaid duties: USPS requires import duties and taxes to be prepaid for this country. This total already includes them as an estimate.' + fee
+      : 'Aranceles prepagados: USPS exige pagar por adelantado los aranceles e impuestos de importación de este país. Este total ya los incluye como valor estimado.' + fee;
+  return (INTL_DDP_REQUIRED.includes(cc)
     ? (en ? 'Prepaid duties: USPS requires import duties and taxes to be prepaid for this country. They are not included in this total yet: we will confirm the amount you need to pay before shipping.'
       : 'Aranceles prepagados: USPS exige pagar por adelantado los aranceles e impuestos de importación de este país. Todavía no están incluidos en este total: te confirmamos el monto que debes pagar antes de enviar.')
     : (en ? 'Duties are not prepaid for this country: you will probably have to pay import duties and taxes when you receive the package, according to your country\'s rules. They are not included in this total.'
-      : 'Para este país los aranceles no van prepagados: es probable que tengas que pagar aranceles e impuestos de importación al recibir el paquete, según las reglas de tu país. No están incluidos en este total.');
+      : 'Para este país los aranceles no van prepagados: es probable que tengas que pagar aranceles e impuestos de importación al recibir el paquete, según las reglas de tu país. No están incluidos en este total.')) + fee;
 }
 function _intlNoteText(service, days) {
   const head = [service, days].filter(Boolean).join(' — ');
