@@ -1,6 +1,6 @@
 {
   "version": "1.0",
-  "lastUpdated": "2026-12-23T10:56:29.936Z",
+  "lastUpdated": "2026-12-23T10:59:56.434Z",
   "updatedBy": "robin.gonzalez",
   "whatsapp": "+17867375336",
   "config": {
@@ -539,7 +539,7 @@
     },
     "skuSeq": {
       "AN": 33,
-      "PU": 17,
+      "PU": 18,
       "HO": 2,
       "CA": 24,
       "EC": 1,
@@ -3850,6 +3850,34 @@
       "id": 1798023372750,
       "promo": null,
       "sku": "PU017"
+    },
+    {
+      "name": "Pulsera de cuerda con dijes de fe",
+      "name_en": "Cord Bracelet with Faith Charms",
+      "category": "Pulseras",
+      "price": 25,
+      "oldPrice": null,
+      "img": "collar",
+      "color": "rose",
+      "tag": null,
+      "description": "Pulsera ajustable de cuerda negra con nudos, con dos dijes rectangulares de la Virgen de Guadalupe y de ángel, enmarcados en cristales. Es una pieza de fe para llevar todos los días, sola o combinada con tus otras pulseras. Un detalle especial para regalar a quien es devoto de la Virgen.",
+      "description_en": "Adjustable black cord bracelet with knots, featuring two rectangular charms of the Virgin of Guadalupe and the crucified Christ, framed in crystals. It is a piece of faith to wear every day, alone or stacked with your other bracelets. A special gift for someone devoted to the Virgin and to Christ.",
+      "personalized": false,
+      "available": true,
+      "imageUrl": "https://cacusabytaitus.com/ui_kits/store/images/1798023404397_img_2857_png.webp",
+      "focalX": 50,
+      "focalY": 50,
+      "zoom": 1,
+      "material": "Hilo",
+      "images": [
+        "https://cacusabytaitus.com/ui_kits/store/images/1798023426455_img_2856_png.webp"
+      ],
+      "extraCategories": [
+        "Hombres"
+      ],
+      "id": 1798023589527,
+      "promo": null,
+      "sku": "PU018"
     }
   ],
   "combos": []
