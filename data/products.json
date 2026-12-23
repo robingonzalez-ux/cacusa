@@ -1,6 +1,6 @@
 {
   "version": "1.0",
-  "lastUpdated": "2026-12-23T13:03:22.483Z",
+  "lastUpdated": "2026-12-23T13:14:25.169Z",
   "updatedBy": "robin.gonzalez",
   "whatsapp": "+17867375336",
   "config": {
@@ -531,7 +531,8 @@
         "1798027670812",
         "1798027762099",
         "1798027903542",
-        "1798030991881"
+        "1798030991881",
+        "1798031660478"
       ]
     },
     "campaign": {
@@ -554,7 +555,7 @@
     },
     "skuSeq": {
       "AN": 33,
-      "PU": 37,
+      "PU": 38,
       "HO": 2,
       "CA": 24,
       "EC": 1,
@@ -2075,11 +2076,11 @@
         1785469598547,
         1798024622758,
         1798027670812,
+        1798030991881,
         1798026548663,
         1781878207350,
         1781877944864,
-        1798024424237,
-        1798023886503
+        1798024424237
       ]
     },
     {
@@ -3566,12 +3567,12 @@
       "similar": [
         1789854982063,
         1789836348710,
+        1798030991881,
         1786308585824,
         1798026872790,
         1798026548663,
         1789840051998,
-        1789855320945,
-        1781879917484
+        1789855320945
       ]
     },
     {
@@ -4328,9 +4329,9 @@
         1798027762099,
         1798027408187,
         1798026217392,
+        1798030991881,
         1798023589527,
-        1798027903542,
-        1798025523789
+        1798027903542
       ]
     },
     {
@@ -4365,10 +4366,10 @@
         1798026548663,
         1798026478088,
         1798026217392,
+        1798030991881,
         1798025523789,
         1798029985253,
-        1798023589527,
-        1798027408187
+        1798023589527
       ]
     },
     {
@@ -4584,12 +4585,12 @@
       "similar": [
         1798026478088,
         1798027762099,
+        1798030991881,
         1798026548663,
         1798026872790,
         1798023589527,
         1798027903542,
-        1798026217392,
-        1798027670812
+        1798026217392
       ]
     },
     {
@@ -4615,7 +4616,42 @@
       ],
       "id": 1798030991881,
       "promo": null,
-      "sku": "PU037"
+      "sku": "PU037",
+      "similar": [
+        1798026548663,
+        1798029985253,
+        1798026872790,
+        1798026478088,
+        1798027762099,
+        1798023589527,
+        1798027408187,
+        1798024622758
+      ]
+    },
+    {
+      "name": "Pulsera de cuerda roja con San Judas dorado",
+      "name_en": "Red Cord Bracelet with Gold Saint Jude",
+      "category": "Pulseras",
+      "price": 25,
+      "oldPrice": null,
+      "img": "collar",
+      "color": "rose",
+      "tag": null,
+      "description": "Pulsera ajustable tejida en cuerda roja, con cuentas doradas, plateadas y rosadas a los lados y un dije dorado con la imagen de San Judas Tadeo. Es una pieza de fe y protección para llevar todos los días, sola o combinada con tus otras pulseras. Un detalle especial para regalar a quien tiene devoción por San Judas.",
+      "description_en": "Adjustable red cord bracelet with gold, silver and rose beads on the sides and a gold charm with a Saint Jude Thaddeus image. It is a piece of faith and protection to wear every day, alone or stacked with your other bracelets. A special gift for someone devoted to Saint Jude.",
+      "personalized": false,
+      "available": true,
+      "imageUrl": "https://cacusabytaitus.com/ui_kits/store/images/1798031481763_3310a921_7096_4986_afed_d3ee3f893938_jpe.webp",
+      "focalX": 50,
+      "focalY": 50,
+      "zoom": 1,
+      "material": "Hilo",
+      "images": [
+        "https://cacusabytaitus.com/ui_kits/store/images/1798031514955_ef45a755_a0fc_4a5f_8ddc_d4bdbd4820b4_jpe.webp"
+      ],
+      "id": 1798031660478,
+      "promo": null,
+      "sku": "PU038"
     }
   ],
   "combos": []
