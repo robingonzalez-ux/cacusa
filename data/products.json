@@ -1,6 +1,6 @@
 {
   "version": "1.0",
-  "lastUpdated": "2026-12-23T12:46:30.506Z",
+  "lastUpdated": "2026-12-23T13:03:22.483Z",
   "updatedBy": "robin.gonzalez",
   "whatsapp": "+17867375336",
   "config": {
@@ -530,7 +530,8 @@
         "1798027570494",
         "1798027670812",
         "1798027762099",
-        "1798027903542"
+        "1798027903542",
+        "1798030991881"
       ]
     },
     "campaign": {
@@ -553,7 +554,7 @@
     },
     "skuSeq": {
       "AN": 33,
-      "PU": 36,
+      "PU": 37,
       "HO": 2,
       "CA": 24,
       "EC": 1,
@@ -1347,11 +1348,11 @@
         1786328384393,
         1786308585824,
         1789840143477,
+        1798029985253,
         1788922634845,
         1781879189744,
         1789855320945,
-        1781878646387,
-        1781878207350
+        1781878646387
       ]
     },
     {
@@ -1380,9 +1381,9 @@
         1785470275920,
         1781880466753,
         1781885024731,
+        1798029985253,
         1798027670812,
-        1786328384393,
-        1795722047194
+        1786328384393
       ]
     },
     {
@@ -2145,10 +2146,10 @@
         1789855526360,
         1789835829929,
         1788922634845,
+        1798029985253,
         1781885024731,
         1781400451404,
-        1795722047194,
-        1795643916937
+        1795722047194
       ],
       "talla": "Ajustable"
     },
@@ -2307,10 +2308,10 @@
         1781977774245,
         1798027762099,
         1798023886503,
+        1798029985253,
         1781878560407,
         1798027408187,
-        1798027670812,
-        1789854982063
+        1798027670812
       ]
     },
     {
@@ -3635,8 +3636,8 @@
         1781885271521,
         1789840143477,
         1798026217392,
-        1798024717110,
-        1798026131192
+        1798029985253,
+        1798024717110
       ]
     },
     {
@@ -3910,7 +3911,7 @@
         1798027408187,
         1798026872790,
         1798025523789,
-        1798024622758
+        1798029985253
       ]
     },
     {
@@ -4288,10 +4289,10 @@
         1798026217392,
         1798027762099,
         1798026872790,
+        1798029985253,
         1798023589527,
         1798025523789,
-        1798027408187,
-        1798027903542
+        1798027408187
       ]
     },
     {
@@ -4365,9 +4366,9 @@
         1798026478088,
         1798026217392,
         1798025523789,
+        1798029985253,
         1798023589527,
-        1798027408187,
-        1798027670812
+        1798027408187
       ]
     },
     {
@@ -4518,7 +4519,7 @@
         1798027408187,
         1798027670812,
         1798026217392,
-        1798023589527
+        1798029985253
       ]
     },
     {
@@ -4551,9 +4552,9 @@
         1798023589527,
         1798026872790,
         1798026217392,
+        1798029985253,
         1798027762099,
-        1798027408187,
-        1798025523789
+        1798027408187
       ]
     },
     {
@@ -4579,7 +4580,42 @@
       ],
       "id": 1798029985253,
       "promo": null,
-      "sku": "PU036"
+      "sku": "PU036",
+      "similar": [
+        1798026478088,
+        1798027762099,
+        1798026548663,
+        1798026872790,
+        1798023589527,
+        1798027903542,
+        1798026217392,
+        1798027670812
+      ]
+    },
+    {
+      "name": "Pulsera de cruz dorada con cuerda roja",
+      "name_en": "Red Cord Bracelet with Gold Cross",
+      "category": "Pulseras",
+      "price": 25,
+      "oldPrice": null,
+      "img": "collar",
+      "color": "rose",
+      "tag": null,
+      "description": "Pulsera ajustable tejida en cuerda roja, con cuentas doradas a los lados y una cruz dorada horizontal como dije. Es una pieza de fe y protección para llevar todos los días, sola o combinada con tus otras pulseras. Un detalle especial para regalar a quien tiene una fe muy presente en su vida.",
+      "description_en": "Adjustable red cord bracelet with gold beads on the sides and a horizontal gold cross charm. It is a piece of faith and protection to wear every day, alone or stacked with your other bracelets. A special gift for someone whose faith is important in their life.",
+      "personalized": false,
+      "available": true,
+      "imageUrl": "https://cacusabytaitus.com/ui_kits/store/images/1798030728362_36aad444_570b_4577_86fe_872f97095532_jpe.webp",
+      "focalX": 50,
+      "focalY": 50,
+      "zoom": 1,
+      "material": "Hilo",
+      "images": [
+        "https://cacusabytaitus.com/ui_kits/store/images/1798030938802_b78b99e3_480e_451c_9e27_793eebcefcb2_jpe.webp"
+      ],
+      "id": 1798030991881,
+      "promo": null,
+      "sku": "PU037"
     }
   ],
   "combos": []
