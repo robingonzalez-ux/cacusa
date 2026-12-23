@@ -1,6 +1,6 @@
 {
   "version": "1.0",
-  "lastUpdated": "2026-12-23T11:17:07.791Z",
+  "lastUpdated": "2026-12-23T11:18:40.818Z",
   "updatedBy": "robin.gonzalez",
   "whatsapp": "+17867375336",
   "config": {
@@ -542,7 +542,7 @@
     },
     "skuSeq": {
       "AN": 33,
-      "PU": 21,
+      "PU": 22,
       "HO": 2,
       "CA": 24,
       "EC": 1,
@@ -4005,6 +4005,34 @@
       "id": 1798024622758,
       "promo": null,
       "sku": "PU021"
+    },
+    {
+      "name": "Pulsera de ónix mate y ojo de tigre",
+      "name_en": "Matte Onyx and Tiger Eye Bracelet",
+      "category": "Pulseras",
+      "price": 25,
+      "oldPrice": null,
+      "img": "collar",
+      "color": "rose",
+      "tag": null,
+      "description": "Pulsera ajustable tejida con cuentas de ónix negro mate y una cuenta central de ojo de tigre en tonos miel, con dos rondanas de cristales que la enmarcan. Es una pieza sobria y con carácter, ideal para llevar todos los días, sola o combinada con tus otras pulseras.",
+      "description_en": "Adjustable woven bracelet with matte black onyx beads and a central tiger eye bead in honey tones, framed by two crystal-set spacers. It is a sober piece with character, ideal to wear every day, alone or stacked with your other bracelets.",
+      "personalized": false,
+      "available": true,
+      "imageUrl": "https://cacusabytaitus.com/ui_kits/store/images/1798024662192_img_2849_png.webp",
+      "focalX": 50,
+      "focalY": 50,
+      "zoom": 1,
+      "material": "Piedras",
+      "images": [
+        "https://cacusabytaitus.com/ui_kits/store/images/1798024672559_img_2848_png.webp"
+      ],
+      "extraCategories": [
+        "Hombres"
+      ],
+      "id": 1798024717110,
+      "promo": null,
+      "sku": "PU022"
     }
   ],
   "combos": []
