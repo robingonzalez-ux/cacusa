@@ -9209,6 +9209,12 @@ const INTL_TOTAL_RATES_PATH = '/international-prices/v3/total-rates/search';
 // Destinos donde USPS EXIGE prepagar impuestos (faq.usps.com, vigente desde el 1 nov 2026) y donde es opcional.
 const INTL_DDP_REQUIRED = new Set(['AT', 'BE', 'DK', 'EE', 'FI', 'FR', 'GP', 'GF', 'MQ', 'AD', 'RE', 'YT', 'DE', 'IT', 'LU', 'MT', 'MC', 'NL', 'PT', 'SK', 'ES', 'SE']);
 const INTL_DDP_OPTIONAL = new Set(['CA', 'GB']);
+// 23 dic: la respuesta real exige items[].weight (el spec lo da por opcional). Libras, y un poco menos
+// que el paquete (el resto es la caja).
+function intlItemWeight(packageLb) { return Math.max(0.01, Math.round(packageLb * 0.8 * 10000) / 10000); }
+// `destinationCity` "may be required" según el país: segundo intento con la capital (el IVA y el
+// arancel son nacionales, la ciudad no cambia el monto).
+const INTL_DDP_CITY = { AT: 'Vienna', BE: 'Brussels', DK: 'Copenhagen', EE: 'Tallinn', FI: 'Helsinki', FR: 'Paris', GP: 'Basse-Terre', GF: 'Cayenne', MQ: 'Fort-de-France', AD: 'Andorra la Vella', RE: 'Saint-Denis', YT: 'Mamoudzou', DE: 'Berlin', IT: 'Rome', LU: 'Luxembourg', MT: 'Valletta', MC: 'Monaco', NL: 'Amsterdam', PT: 'Lisbon', SK: 'Bratislava', ES: 'Madrid', SE: 'Stockholm', CA: 'Ottawa', GB: 'London' };
 // Suma lo que cotizó USPS. null si la opción no trae impuestos o trae un número que no se entiende.
 function intlParseDuties(opt) {
   const q = opt && opt.dutiesTaxesFeesQuote;
@@ -9222,7 +9228,7 @@ function intlParseDuties(opt) {
   const total = duty + tax + fee;
   return Number.isFinite(total) ? { duty, tax, fee, total } : null;
 }
-// Hasta 2 consultas: con código HS y país de origen; si no trae impuestos, solo con el valor.
+// Hasta 3 consultas: código HS y origen; lo mismo con la capital; solo con el valor.
 async function intlDutiesProbe(env, body, query, best) {
   const cc = query.destinationCountryCode;
   const regla = INTL_DDP_REQUIRED.has(cc) ? 'obligatorio' : INTL_DDP_OPTIONAL.has(cc) ? 'opcional' : 'no disponible';
@@ -9234,16 +9240,19 @@ async function intlDutiesProbe(env, body, query, best) {
   const usd = c => (c / 100).toFixed(2);
   const base = { ...query, mailClass: best ? best.mailClass : 'ALL', requestDutiesTaxesFees: true, itemValue: value };
   if (ciudad) base.destinationCity = ciudad;
-  const item = { itemId: '1', itemValue: value, itemQuantity: 1 };
+  const item = { itemId: '1', itemValue: value, itemQuantity: 1, weight: intlItemWeight(query.weight) };
   const variantes = [];
-  if (hs || origen) variantes.push([[hs && 'código HS', origen && 'origen'].filter(Boolean).join(' y ').replace(/^/, 'con '), { ...item, ...(origen ? { countryOfOrigin: origen } : {}), ...(hs ? { HSTariffNumber: hs } : {}) }]);
-  variantes.push(['solo con el valor', item]);
+  const completo = { ...item, ...(origen ? { countryOfOrigin: origen } : {}), ...(hs ? { HSTariffNumber: hs } : {}) };
+  const con = ['con', [hs && 'código HS', origen && 'origen'].filter(Boolean).join(' y ')].join(' ');
+  if (hs || origen) variantes.push([con, completo, {}]);
+  if (!ciudad && INTL_DDP_CITY[cc]) variantes.push([`${hs || origen ? con + ' y' : 'con'} ciudad ${INTL_DDP_CITY[cc]}`, completo, { destinationCity: INTL_DDP_CITY[cc] }]);
+  variantes.push(['solo con el valor', item, {}]);
   const intentos = [];
-  for (const [como, it] of variantes) {
+  for (const [como, it, extra] of variantes) {
     let status = 0, raw = '', lista = [];
     try {
       await uspsWithTokens(env, false, async (token) => {
-        const r = await fetch(`${uspsBaseUrl()}${INTL_TOTAL_RATES_PATH}`, { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify({ ...base, items: [it] }) });
+        const r = await fetch(`${uspsBaseUrl()}${INTL_TOTAL_RATES_PATH}`, { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify({ ...base, ...extra, items: [it] }) });
         status = r.status; raw = await r.text();
       }, 'intl-impuestos');
       if (status >= 200 && status < 300) {
@@ -9307,7 +9316,7 @@ const INTL_FEE_PCT = 4;
 function intlWithFee(cents) { return Math.round(cents * (100 + INTL_FEE_PCT) / 100); }
 async function intlFetchDuties(env, cc, pkg, mailClass, valueCents) {
   if (!INTL_DDP_REQUIRED.has(cc) || !(valueCents > 0)) return 0;
-  const key = `intlduty:v1:${cc}:${pkg.weightOz}:${pkg.lengthIn}x${pkg.widthIn}x${pkg.heightIn}:${mailClass}:${valueCents}`;
+  const key = `intlduty:v2:${cc}:${pkg.weightOz}:${pkg.lengthIn}x${pkg.widthIn}x${pkg.heightIn}:${mailClass}:${valueCents}`;
   try {
     const raw = env.CACUSA_KV ? await env.CACUSA_KV.get(key) : null;
     if (raw !== null && /^\d+$/.test(raw)) return Number(raw);
@@ -9315,16 +9324,18 @@ async function intlFetchDuties(env, cc, pkg, mailClass, valueCents) {
     let fromZip = '';
     try { fromZip = String(JSON.parse(env.USPS_FROM_ADDRESS || '{}').ZIPCode || '').trim().split('-')[0]; } catch (_) {}
     const value = valueCents / 100;
-    const item = { itemId: '1', itemValue: value, itemQuantity: 1 };
+    const weight = Math.round((pkg.weightOz / 16) * 10000) / 10000;
+    const item = { itemId: '1', itemValue: value, itemQuantity: 1, weight: intlItemWeight(weight) };
+    const hsItem = { ...item, HSTariffNumber: INTL_DUTY_HS };
     let cents = 0;
-    for (const it of [{ ...item, HSTariffNumber: INTL_DUTY_HS }, item]) {
+    for (const [it, extra] of [[hsItem, {}], [hsItem, { destinationCity: INTL_DDP_CITY[cc] }], [item, {}]]) {
       try {
         const d = await uspsWithTokens(env, false, async (token) => {
           const r = await fetch(`${uspsBaseUrl()}${INTL_TOTAL_RATES_PATH}`, {
             method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', Accept: 'application/json' },
             signal: AbortSignal.timeout(INTL_DUTY_TIMEOUT_MS),
             body: JSON.stringify({
-              originZIPCode: fromZip, destinationCountryCode: cc, weight: Math.round((pkg.weightOz / 16) * 10000) / 10000,
+              originZIPCode: fromZip, destinationCountryCode: cc, weight, ...extra,
               length: pkg.lengthIn, width: pkg.widthIn, height: pkg.heightIn, mailClass, priceType: 'COMMERCIAL', mailingDate: intlTodayEt(),
               requestDutiesTaxesFees: true, itemValue: value, items: [it],
             }),
@@ -9337,7 +9348,10 @@ async function intlFetchDuties(env, cc, pkg, mailClass, valueCents) {
           .map(intlParseDuties).filter(x => x && x.total > 0).map(x => x.total);
         // Tope de cordura: más que el valor de las piezas + $60 no se cobra solo.
         if (totals.length && Math.min(...totals) <= valueCents + 6000) { cents = Math.min(...totals); break; }
-      } catch (e) { console.error('intl impuestos:', String((e && e.message) || e).slice(0, 300)); }
+      } catch (e) {
+        console.error('intl impuestos:', String((e && e.message) || e).slice(0, 300));
+        if (!(e && e.status === 400)) break; // caída o demora: no insistir, la clienta está esperando
+      }
     }
     if (env.CACUSA_KV) await env.CACUSA_KV.put(key, String(cents), { expirationTtl: cents ? INTL_DUTY_CACHE_TTL : INTL_DUTY_FAIL_TTL });
     return cents;
