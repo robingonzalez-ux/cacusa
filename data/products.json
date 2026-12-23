@@ -1,6 +1,6 @@
 {
   "version": "1.0",
-  "lastUpdated": "2026-12-23T11:43:51.329Z",
+  "lastUpdated": "2026-12-23T11:49:11.984Z",
   "updatedBy": "robin.gonzalez",
   "whatsapp": "+17867375336",
   "config": {
@@ -522,7 +522,9 @@
         "1798024424237",
         "1798025020999",
         "1798026131192",
-        "1798026217392"
+        "1798026217392",
+        "1798026478088",
+        "1798026548663"
       ]
     },
     "campaign": {
@@ -545,7 +547,7 @@
     },
     "skuSeq": {
       "AN": 33,
-      "PU": 27,
+      "PU": 29,
       "HO": 2,
       "CA": 24,
       "EC": 1,
@@ -809,8 +811,8 @@
         1781885024731,
         1789840143477,
         1789834120184,
-        1781473526943,
-        1781473438388
+        1798026478088,
+        1781473526943
       ]
     },
     {
@@ -833,14 +835,14 @@
       "sku": "PU002",
       "material": "Baño de oro 18k",
       "similar": [
+        1798026478088,
         1798023886503,
+        1798026217392,
         1798024717110,
         1798025523789,
         1798025020999,
         1798023372750,
-        1798025688257,
-        1798026131192,
-        1798023589527
+        1798025688257
       ]
     },
     {
@@ -930,10 +932,10 @@
         1798025523789,
         1789840051998,
         1798026131192,
+        1798026217392,
         1798023886503,
         1798025020999,
-        1781400451404,
-        1798024717110
+        1781400451404
       ]
     },
     {
@@ -1933,11 +1935,11 @@
         1786328384393,
         1781460544331,
         1781400451404,
+        1798026217392,
         1798023886503,
         1798025688257,
         1783440355036,
-        1781885393238,
-        1788449850640
+        1781885393238
       ]
     },
     {
@@ -1993,14 +1995,14 @@
       "sku": "PU005",
       "promo": null,
       "similar": [
+        1798026478088,
         1786328384393,
         1781878646387,
         1798025523789,
         1798024622758,
+        1798026217392,
         1798024717110,
-        1798023886503,
-        1798023372750,
-        1798023589527
+        1798023886503
       ]
     },
     {
@@ -2070,7 +2072,7 @@
         1798024424237,
         1798023886503,
         1798025523789,
-        1795644249158
+        1798026217392
       ]
     },
     {
@@ -2467,9 +2469,9 @@
         1781977774245,
         1798023589527,
         1783440355036,
-        1789855320945,
-        1781400451404,
-        1798023372750
+        1798026478088,
+        1798026217392,
+        1789855320945
       ]
     },
     {
@@ -3492,11 +3494,11 @@
         1789855320945,
         1798023886503,
         1798026131192,
+        1798026217392,
         1798024622758,
         1798023372750,
         1798025688257,
-        1798025020999,
-        1798025523789
+        1798025020999
       ]
     },
     {
@@ -3626,9 +3628,9 @@
         1798023886503,
         1781885271521,
         1789840143477,
+        1798026217392,
         1798024717110,
-        1798026131192,
-        1788449850640
+        1798026131192
       ]
     },
     {
@@ -3757,7 +3759,7 @@
         1781877944864,
         1785469598547,
         1788921701764,
-        1789830883898
+        1798026478088
       ]
     },
     {
@@ -3829,7 +3831,7 @@
         1785469598547,
         1781877944864,
         1781880466753,
-        1798025523789
+        1798026478088
       ]
     },
     {
@@ -3864,7 +3866,7 @@
         1798024622758,
         1798024424237,
         1798024717110,
-        1798025688257
+        1798026217392
       ]
     },
     {
@@ -3895,14 +3897,14 @@
       "promo": null,
       "sku": "PU018",
       "similar": [
+        1798026478088,
+        1798026217392,
         1798025523789,
         1798024622758,
         1798024717110,
         1798025688257,
         1798023886503,
-        1798025020999,
-        1798023372750,
-        1781400451404
+        1798025020999
       ]
     },
     {
@@ -3937,10 +3939,10 @@
         1798024717110,
         1798025688257,
         1798025523789,
+        1798026217392,
         1798026131192,
         1798023372750,
-        1798024622758,
-        1798024424237
+        1798024622758
       ]
     },
     {
@@ -4014,9 +4016,9 @@
         1798024717110,
         1798023372750,
         1798023886503,
+        1798026217392,
         1798024424237,
-        1798025688257,
-        1798026131192
+        1798025688257
       ]
     },
     {
@@ -4051,10 +4053,10 @@
         1798023886503,
         1798025523789,
         1798025688257,
+        1798026217392,
         1798026131192,
         1798024622758,
-        1798023372750,
-        1798024424237
+        1798023372750
       ]
     },
     {
@@ -4090,9 +4092,9 @@
         1798025523789,
         1798026131192,
         1798025688257,
+        1798026217392,
         1798023372750,
-        1798024622758,
-        1798024424237
+        1798024622758
       ]
     },
     {
@@ -4123,14 +4125,14 @@
       "promo": null,
       "sku": "PU024",
       "similar": [
+        1798026217392,
         1798025020999,
         1798024717110,
         1798023886503,
         1798025688257,
         1798024622758,
         1798023372750,
-        1798026131192,
-        1798024424237
+        1798026131192
       ]
     },
     {
@@ -4165,10 +4167,10 @@
         1798024717110,
         1798025523789,
         1798025020999,
+        1798026217392,
         1798026131192,
         1798023372750,
-        1798024622758,
-        1798024424237
+        1798024622758
       ]
     },
     {
@@ -4205,8 +4207,8 @@
         1798024717110,
         1798025688257,
         1798025523789,
-        1798024424237,
-        1798024622758
+        1798026217392,
+        1798024424237
       ]
     },
     {
@@ -4235,7 +4237,84 @@
       ],
       "id": 1798026217392,
       "promo": null,
-      "sku": "PU027"
+      "sku": "PU027",
+      "similar": [
+        1798025523789,
+        1798024717110,
+        1798025020999,
+        1798023886503,
+        1798025688257,
+        1798026478088,
+        1798024622758,
+        1798023372750
+      ]
+    },
+    {
+      "name": "Pulsera de cuerda negra con medalla de San Benito dorada",
+      "name_en": "Black Cord Bracelet with Gold Saint Benedict Medal",
+      "category": "Pulseras",
+      "price": 25,
+      "oldPrice": null,
+      "img": "collar",
+      "color": "rose",
+      "tag": null,
+      "description": "Pulsera ajustable tejida en cuerda negra, con cuentas doradas y una cuenta central cubierta de cristales negros, y un dije dorado con la medalla de San Benito. Es una pieza de fe y protección para llevar todos los días, sola o combinada con tus otras pulseras. Un detalle especial para regalar a quien es devoto de San Benito.",
+      "description_en": "Adjustable black cord bracelet with gold beads and a central bead set with black crystals, featuring a gold Saint Benedict medal charm. It is a piece of faith and protection to wear every day, alone or stacked with your other bracelets. A special gift for someone devoted to Saint Benedict.",
+      "personalized": false,
+      "available": true,
+      "imageUrl": "https://cacusabytaitus.com/ui_kits/store/images/1798026420691_img_2837_png.webp",
+      "focalX": 50,
+      "focalY": 50,
+      "zoom": 1,
+      "material": "Hilo",
+      "images": [
+        "https://cacusabytaitus.com/ui_kits/store/images/1798026435299_img_2836_png.webp"
+      ],
+      "extraCategories": [
+        "Parejas",
+        "Hombres"
+      ],
+      "id": 1798026478088,
+      "promo": null,
+      "sku": "PU028",
+      "similar": [
+        1798026217392,
+        1798023589527,
+        1798025523789,
+        1798024717110,
+        1798023886503,
+        1798025020999,
+        1798025688257,
+        1798024622758
+      ]
+    },
+    {
+      "name": "Pulsera de avión con cristales dorados",
+      "name_en": "Gold Crystal Airplane Bracelet",
+      "category": "Pulseras",
+      "price": 25,
+      "oldPrice": null,
+      "img": "collar",
+      "color": "rose",
+      "tag": null,
+      "description": "Pulsera ajustable tejida en hilo negro con cuentas doradas, plateadas y rosas, y un dije dorado con forma de avión cubierto de cristales. Es una pieza con encanto viajero, ideal para llevar todos los días, sola o combinada con tus otras pulseras. Un detalle perfecto para regalar a quien ama viajar.",
+      "description_en": "Adjustable black cord bracelet with gold, silver and rose beads and a gold airplane charm set with crystals. It is a charming travel-inspired piece, ideal to wear every day, alone or stacked with your other bracelets. A perfect gift for someone who loves to travel.",
+      "personalized": false,
+      "available": true,
+      "imageUrl": "https://cacusabytaitus.com/ui_kits/store/images/1798026492138_img_2835_png.webp",
+      "focalX": 50,
+      "focalY": 50,
+      "zoom": 1,
+      "material": "Hilo",
+      "images": [
+        "https://cacusabytaitus.com/ui_kits/store/images/1798026525669_img_2834_png.webp"
+      ],
+      "extraCategories": [
+        "Hombres"
+      ],
+      "id": 1798026548663,
+      "promo": null,
+      "sku": "PU029"
     }
   ],
   "combos": []
