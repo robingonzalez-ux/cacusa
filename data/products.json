@@ -1,6 +1,6 @@
 {
   "version": "1.0",
-  "lastUpdated": "2026-12-23T11:32:10.760Z",
+  "lastUpdated": "2026-12-23T11:33:14.545Z",
   "updatedBy": "robin.gonzalez",
   "whatsapp": "+17867375336",
   "config": {
@@ -4119,7 +4119,8 @@
       ],
       "id": 1798025523789,
       "promo": null,
-      "sku": "PU024"
+      "sku": "PU024",
+      "similar": []
     }
   ],
   "combos": []
