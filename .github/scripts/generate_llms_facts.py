@@ -84,6 +84,14 @@ MATERIAL_LABELS = {
         "short_es": "baño de rodio",
         "short_en": "rhodium plating",
     },
+    "Piedras": {
+        "detail_es": "Piedras (pulseras de cuentas)",
+        "detail_en": "Stones (beaded bracelets)",
+        "brand_es": "piedras",
+        "brand_en": "stones",
+        "short_es": "piedras",
+        "short_en": "stones",
+    },
     "Hilo": {
         "detail_es": "Hilo (pulseras tejidas)",
         "detail_en": "Woven thread (woven bracelets)",
@@ -108,7 +116,7 @@ MATERIAL_LABELS = {
 SKIP_MATERIALS = {"Plata 925 con un baño de oro de 18k"}
 
 # Orden de exhibición fijo (no necesariamente el orden de config.materials)
-DISPLAY_ORDER = ["Plata 925", "Baño de oro 18k", "Gold filled", "Baño de Rodio", "Hilo", "Acero inoxidable"]
+DISPLAY_ORDER = ["Plata 925", "Baño de oro 18k", "Gold filled", "Baño de Rodio", "Hilo", "Piedras", "Acero inoxidable"]
 
 
 def load_materials(config_materials):
@@ -189,9 +197,9 @@ def main():
     FACTS["MATERIALS_LIST"] = "\n" + build_materials_list_block(materials) + "\n"
     FACTS["MATERIALS_BRAND_ES"] = build_materials_prose(materials, "brand_es")
     FACTS["MATERIALS_BRAND_EN"] = build_materials_prose(materials, "brand_en")
-    FACTS["MATERIALS_FAQ_ES"] = build_materials_prose([m for m in materials if m != "Hilo"],  # no confirmado como hipoalergénico
+    FACTS["MATERIALS_FAQ_ES"] = build_materials_prose([m for m in materials if m not in ("Hilo", "Piedras")],  # no confirmado como hipoalergénico
          "short_es")
-    FACTS["MATERIALS_FAQ_EN"] = build_materials_prose([m for m in materials if m != "Hilo"],  # no confirmado como hipoalergénico
+    FACTS["MATERIALS_FAQ_EN"] = build_materials_prose([m for m in materials if m not in ("Hilo", "Piedras")],  # no confirmado como hipoalergénico
          "short_en")
 
     FACTS["PRICE_RANGE"] = (
