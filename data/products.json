@@ -1,6 +1,6 @@
 {
   "version": "1.0",
-  "lastUpdated": "2026-12-23T10:59:56.434Z",
+  "lastUpdated": "2026-12-23T11:04:52.332Z",
   "updatedBy": "robin.gonzalez",
   "whatsapp": "+17867375336",
   "config": {
@@ -517,7 +517,9 @@
         "Aretes": 1786303032752,
         "Cadenas": 1781473627668
       },
-      "giftProductIds": []
+      "giftProductIds": [
+        "1798023886503"
+      ]
     },
     "campaign": {
       "enabled": true,
@@ -539,7 +541,7 @@
     },
     "skuSeq": {
       "AN": 33,
-      "PU": 18,
+      "PU": 19,
       "HO": 2,
       "CA": 24,
       "EC": 1,
@@ -827,14 +829,14 @@
       "sku": "PU002",
       "material": "Baño de oro 18k",
       "similar": [
+        1798023372750,
+        1798023589527,
         1781473015877,
         1781977774245,
         1781877227517,
         1781399974669,
         1783440355036,
-        1788107242835,
-        1786328384393,
-        1781473526943
+        1788107242835
       ]
     },
     {
@@ -896,7 +898,7 @@
         1781460544331,
         1789831746751,
         1789854982063,
-        1789854774028
+        1798023372750
       ]
     },
     {
@@ -920,14 +922,14 @@
       "id": 1781473015877,
       "sku": "PU004",
       "similar": [
+        1798023372750,
         1789840051998,
         1781400451404,
         1789840143477,
         1786328384393,
         1781878207350,
         1783440355036,
-        1789855320945,
-        1781878646387
+        1798023589527
       ]
     },
     {
@@ -1839,13 +1841,13 @@
       "name_en": "Chain with Laser Engraved Plate",
       "similar": [
         1781977774245,
+        1798023589527,
         1781885024731,
         1781473438388,
         1781460544331,
         1789833979991,
         1781473526943,
-        1783440355036,
-        1781879917484
+        1783440355036
       ]
     },
     {
@@ -1989,12 +1991,12 @@
       "similar": [
         1786328384393,
         1781878646387,
+        1798023372750,
+        1798023589527,
         1781977774245,
         1781400451404,
         1788449850640,
-        1781473015877,
-        1788923140476,
-        1785469598547
+        1781473015877
       ]
     },
     {
@@ -2061,10 +2063,10 @@
         1781878207350,
         1781877944864,
         1795644249158,
+        1798023372750,
+        1798023589527,
         1786328384393,
-        1,
-        1789840051998,
-        1795643916937
+        1
       ]
     },
     {
@@ -2458,12 +2460,12 @@
       "similar": [
         1781879189744,
         1781977774245,
+        1798023589527,
         1783440355036,
         1789855320945,
         1781400451404,
-        1788107242835,
-        1781878646387,
-        1789834373112
+        1798023372750,
+        1788107242835
       ]
     },
     {
@@ -2784,7 +2786,7 @@
         1781880340918,
         1788923140476,
         1789832083118,
-        1781473627668
+        1798023372750
       ]
     },
     {
@@ -3484,13 +3486,13 @@
       "promo": null,
       "similar": [
         1789855320945,
+        1798023372750,
         1781473015877,
         1786328384393,
+        1798023589527,
         1781878207350,
         1785469196142,
-        1789840143477,
-        1788922298558,
-        1781473627668
+        1789840143477
       ]
     },
     {
@@ -3849,7 +3851,17 @@
       ],
       "id": 1798023372750,
       "promo": null,
-      "sku": "PU017"
+      "sku": "PU017",
+      "similar": [
+        1789840051998,
+        1781473015877,
+        1781400451404,
+        1798023589527,
+        1783440355036,
+        1785469196142,
+        1781878207350,
+        1795722047194
+      ]
     },
     {
       "name": "Pulsera de cuerda con dijes de fe",
@@ -3877,7 +3889,45 @@
       ],
       "id": 1798023589527,
       "promo": null,
-      "sku": "PU018"
+      "sku": "PU018",
+      "similar": [
+        1798023372750,
+        1781400451404,
+        1783440355036,
+        1788449850640,
+        1785469196142,
+        1789840051998,
+        1781473015877,
+        1781878646387
+      ]
+    },
+    {
+      "name": "Pulsera de ónix y malaquita con cristales",
+      "name_en": "Onyx and Malachite Bracelet with Crystals",
+      "category": "Pulseras",
+      "price": 25,
+      "oldPrice": null,
+      "img": "collar",
+      "color": "rose",
+      "tag": null,
+      "description": "Pulsera ajustable tejida con cuentas de ónix mate y tres cuentas de malaquita verde, separadas por dos rondanas con cristales. Es una pieza sobria y con carácter, ideal para llevar todos los días, sola o combinada con tus otras pulseras.",
+      "description_en": "Adjustable woven bracelet with matte onyx beads and three green malachite beads, separated by two crystal-set spacers. It is a sober piece with character, ideal to wear every day, alone or stacked with your other bracelets.",
+      "personalized": false,
+      "available": true,
+      "imageUrl": "https://cacusabytaitus.com/ui_kits/store/images/1798023713802_img_2855_png.webp",
+      "focalX": 50,
+      "focalY": 50,
+      "zoom": 1,
+      "material": "Piedras",
+      "images": [
+        "https://cacusabytaitus.com/ui_kits/store/images/1798023853445_img_2854_png.webp"
+      ],
+      "extraCategories": [
+        "Hombres"
+      ],
+      "id": 1798023886503,
+      "promo": null,
+      "sku": "PU019"
     }
   ],
   "combos": []
