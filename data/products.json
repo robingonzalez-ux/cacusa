@@ -1,6 +1,6 @@
 {
   "version": "1.0",
-  "lastUpdated": "2026-12-23T11:49:11.984Z",
+  "lastUpdated": "2026-12-23T11:54:36.920Z",
   "updatedBy": "robin.gonzalez",
   "whatsapp": "+17867375336",
   "config": {
@@ -524,7 +524,8 @@
         "1798026131192",
         "1798026217392",
         "1798026478088",
-        "1798026548663"
+        "1798026548663",
+        "1798026872790"
       ]
     },
     "campaign": {
@@ -547,7 +548,7 @@
     },
     "skuSeq": {
       "AN": 33,
-      "PU": 29,
+      "PU": 30,
       "HO": 2,
       "CA": 24,
       "EC": 1,
@@ -934,8 +935,8 @@
         1798026131192,
         1798026217392,
         1798023886503,
-        1798025020999,
-        1781400451404
+        1798026548663,
+        1798025020999
       ]
     },
     {
@@ -1995,14 +1996,14 @@
       "sku": "PU005",
       "promo": null,
       "similar": [
+        1798026548663,
         1798026478088,
         1786328384393,
         1781878646387,
         1798025523789,
         1798024622758,
         1798026217392,
-        1798024717110,
-        1798023886503
+        1798024717110
       ]
     },
     {
@@ -2067,12 +2068,12 @@
       "similar": [
         1785469598547,
         1798024622758,
+        1798026548663,
         1781878207350,
         1781877944864,
         1798024424237,
         1798023886503,
-        1798025523789,
-        1798026217392
+        1798025523789
       ]
     },
     {
@@ -3560,11 +3561,11 @@
         1789854982063,
         1789836348710,
         1786308585824,
+        1798026548663,
         1789840051998,
         1789855320945,
         1781879917484,
-        1783440355036,
-        1781977774245
+        1783440355036
       ]
     },
     {
@@ -3758,8 +3759,8 @@
         1,
         1781877944864,
         1785469598547,
-        1788921701764,
-        1798026478088
+        1798026548663,
+        1788921701764
       ]
     },
     {
@@ -3830,8 +3831,8 @@
         1,
         1785469598547,
         1781877944864,
-        1781880466753,
-        1798026478088
+        1798026548663,
+        1781880466753
       ]
     },
     {
@@ -3898,13 +3899,13 @@
       "sku": "PU018",
       "similar": [
         1798026478088,
+        1798026548663,
         1798026217392,
         1798025523789,
         1798024622758,
         1798024717110,
         1798025688257,
-        1798023886503,
-        1798025020999
+        1798023886503
       ]
     },
     {
@@ -4278,14 +4279,14 @@
       "promo": null,
       "sku": "PU028",
       "similar": [
+        1798026548663,
         1798026217392,
         1798023589527,
         1798025523789,
         1798024717110,
         1798023886503,
         1798025020999,
-        1798025688257,
-        1798024622758
+        1798025688257
       ]
     },
     {
@@ -4314,7 +4315,45 @@
       ],
       "id": 1798026548663,
       "promo": null,
-      "sku": "PU029"
+      "sku": "PU029",
+      "similar": [
+        1798026478088,
+        1798026217392,
+        1798023589527,
+        1798025523789,
+        1798024622758,
+        1798024717110,
+        1798023886503,
+        1783440355036
+      ]
+    },
+    {
+      "name": "Pulsera de ancla dorada con cuerda negra",
+      "name_en": "Black Cord Bracelet with Gold Anchor",
+      "category": "Pulseras",
+      "price": 25,
+      "oldPrice": null,
+      "img": "collar",
+      "color": "rose",
+      "tag": null,
+      "description": "Pulsera ajustable tejida en cuerda negra, con cuentas doradas en los extremos y un dije dorado con forma de ancla. Es una pieza con carácter marinero, ideal para llevar todos los días, sola o combinada con tus otras pulseras. Un detalle perfecto para regalar a quien ama el mar.",
+      "description_en": "Adjustable black cord bracelet with gold beads at the ends and a gold anchor charm. It is a piece with a nautical spirit, ideal to wear every day, alone or stacked with your other bracelets. A perfect gift for someone who loves the sea.",
+      "personalized": false,
+      "available": true,
+      "imageUrl": "https://cacusabytaitus.com/ui_kits/store/images/1798026800143_img_2829_png.webp",
+      "focalX": 50,
+      "focalY": 50,
+      "zoom": 1,
+      "material": "Hilo",
+      "images": [
+        "https://cacusabytaitus.com/ui_kits/store/images/1798026854356_img_2828_png.webp"
+      ],
+      "extraCategories": [
+        "Hombres"
+      ],
+      "id": 1798026872790,
+      "promo": null,
+      "sku": "PU030"
     }
   ],
   "combos": []
