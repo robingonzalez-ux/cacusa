@@ -1,6 +1,6 @@
 {
   "version": "1.0",
-  "lastUpdated": "2026-12-02T13:04:19.000Z",
+  "lastUpdated": "2026-12-23T10:56:29.936Z",
   "updatedBy": "robin.gonzalez",
   "whatsapp": "+17867375336",
   "config": {
@@ -539,7 +539,7 @@
     },
     "skuSeq": {
       "AN": 33,
-      "PU": 16,
+      "PU": 17,
       "HO": 2,
       "CA": 24,
       "EC": 1,
@@ -3825,6 +3825,31 @@
         1781880466753,
         1788921701764
       ]
+    },
+    {
+      "name": "Pulsera de lapislázuli con elefante",
+      "name_en": "Lapis Lazuli Bracelet with Elephant Charm",
+      "category": "Pulseras",
+      "price": 25,
+      "oldPrice": 30,
+      "img": "collar",
+      "color": "rose",
+      "tag": "Nuevo",
+      "description": "Pulsera elástica de piedras de lapislázuli en tonos azul profundo con un dije de elefante dorado y detalles de cristales. El elefante es un símbolo de fuerza, suerte y buena memoria, y le da a la pieza un toque único. Se ve bonita sola o combinada con otras pulseras para un look con personalidad.",
+      "description_en": "Elastic bracelet made of lapis lazuli stones in deep blue tones, with a golden elephant charm and crystal accents. The elephant is a symbol of strength, good luck and good memory, giving the piece a unique touch. It looks lovely on its own or stacked with other bracelets for a look with personality.",
+      "personalized": false,
+      "available": true,
+      "imageUrl": "https://cacusabytaitus.com/ui_kits/store/images/1798023286048_img_2859_png.webp",
+      "focalX": 50,
+      "focalY": 50,
+      "zoom": 1,
+      "material": "Piedras",
+      "images": [
+        "https://cacusabytaitus.com/ui_kits/store/images/1798023316553_img_2858_png.webp"
+      ],
+      "id": 1798023372750,
+      "promo": null,
+      "sku": "PU017"
     }
   ],
   "combos": []
