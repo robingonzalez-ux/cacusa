@@ -9066,14 +9066,15 @@ const INTL_SERVICE_NAMES = {
 // admitido), también queda Priority.
 const INTL_FC_MAX_WEIGHT_OZ = 64;
 const INTL_FC_MAX_VALUE_CENTS = 40000;
-// Peso/medidas ESTIMADOS: el paquete por defecto del catálogo (config.shipping.uspsDefaultPackage,
-// hoy 4 oz, 6×4×2 in) para 1 pieza; cada pieza adicional suma INTL_EXTRA_OZ_PER_PIECE onzas y cada
+// Peso/medidas ESTIMADOS (23 dic, decisión de Robin): 5 oz, 7×4×2 in, SOLO para cotizar envíos
+// internacionales. No usa config.shipping.uspsDefaultPackage: ese precarga las guías de EE.UU. y con
+// 5 oz subiría su franqueo. Eso es para 1 pieza; cada pieza adicional suma INTL_EXTRA_OZ_PER_PIECE onzas y cada
 // INTL_PIECES_PER_EXTRA_INCH piezas adicionales, 1 pulgada de alto a la caja.
 const INTL_EXTRA_OZ_PER_PIECE = 1;
 const INTL_PIECES_PER_EXTRA_INCH = 3;
 const INTL_MAX_PIECES = 50;
 const INTL_MAX_VALUE_CENTS = 1000000;
-const INTL_BASE_PACKAGE_FALLBACK = { weightOz: 4, lengthIn: 6, widthIn: 4, heightIn: 2 };
+const INTL_BASE_PACKAGE = { weightOz: 5, lengthIn: 7, widthIn: 4, heightIn: 2 };
 // Caché por (país, paquete): las tarifas internacionales van por grupo de país, no por código
 // postal, y cambian solo en fechas oficiales. 6 h = pocas llamadas y el precio casi nunca se
 // mueve entre lo que vio la clienta y el cobro.
@@ -9094,16 +9095,7 @@ const INTL_BLOCKED = new Set(['CU', 'IR', 'KP', 'SY', 'RU', 'BY']);
 function intlCountryOk(cc) {
   return typeof cc === 'string' && /^[A-Z]{2}$/.test(cc) && !INTL_NOT_INTL.has(cc) && !INTL_BLOCKED.has(cc);
 }
-function intlBasePackage(shippingCfg) {
-  const p = (shippingCfg && shippingCfg.uspsDefaultPackage) || {};
-  const pos = (v, d) => { const n = Number(v); return Number.isFinite(n) && n > 0 && n < 1000 ? n : d; };
-  return {
-    weightOz: pos(p.weightOz, INTL_BASE_PACKAGE_FALLBACK.weightOz),
-    lengthIn: pos(p.lengthIn, INTL_BASE_PACKAGE_FALLBACK.lengthIn),
-    widthIn: pos(p.widthIn, INTL_BASE_PACKAGE_FALLBACK.widthIn),
-    heightIn: pos(p.heightIn, INTL_BASE_PACKAGE_FALLBACK.heightIn),
-  };
-}
+function intlBasePackage() { return { ...INTL_BASE_PACKAGE }; }
 function intlPackageFor(pieces, base) {
   const n = Math.min(INTL_MAX_PIECES, Math.max(1, Math.floor(pieces) || 1));
   return {
@@ -9200,6 +9192,67 @@ function intlChooseService(options, pkg, valueCents) {
   cands.sort((a, b) => (a.cents - b.cents) || (a.mailClass === INTL_FC ? -1 : 1));
   return cands[0];
 }
+// 23 dic: impuestos de importación (USPS Delivered Duty Paid). Misma API y mismo permiso que el envío
+// (spec international-prices v3.3.12): POST /total-rates/search con requestDutiesTaxesFees + items →
+// rateOptions[].dutiesTaxesFeesQuote { packageFee, itemQuotes[]: { itemId, dutyPrice, taxPrice } }.
+// SOLO DIAGNÓSTICO: cotiza, no compra nada, y todavía no cambia lo que se cobra en la tienda.
+const INTL_TOTAL_RATES_PATH = '/international-prices/v3/total-rates/search';
+// Destinos donde USPS EXIGE prepagar impuestos (faq.usps.com, vigente desde el 1 nov 2026) y donde es opcional.
+const INTL_DDP_REQUIRED = new Set(['AT', 'BE', 'DK', 'EE', 'FI', 'FR', 'GP', 'GF', 'MQ', 'AD', 'RE', 'YT', 'DE', 'IT', 'LU', 'MT', 'MC', 'NL', 'PT', 'SK', 'ES', 'SE']);
+const INTL_DDP_OPTIONAL = new Set(['CA', 'GB']);
+// Suma lo que cotizó USPS. null si la opción no trae impuestos o trae un número que no se entiende.
+function intlParseDuties(opt) {
+  const q = opt && opt.dutiesTaxesFeesQuote;
+  if (!q || typeof q !== 'object') return null;
+  const cents = v => { if (v == null) return 0; const n = Number(v); return Number.isFinite(n) && n >= 0 && n <= 100000 ? Math.round(n * 100) : NaN; };
+  const its = Array.isArray(q.itemQuotes) ? q.itemQuotes : [];
+  if (q.packageFee == null && !its.length) return null;
+  const duty = its.reduce((s, i) => s + cents(i && i.dutyPrice), 0);
+  const tax = its.reduce((s, i) => s + cents(i && i.taxPrice), 0);
+  const fee = cents(q.packageFee);
+  const total = duty + tax + fee;
+  return Number.isFinite(total) ? { duty, tax, fee, total } : null;
+}
+// Hasta 2 consultas: con código HS y país de origen; si no trae impuestos, solo con el valor.
+async function intlDutiesProbe(env, body, query, best) {
+  const cc = query.destinationCountryCode;
+  const regla = INTL_DDP_REQUIRED.has(cc) ? 'obligatorio' : INTL_DDP_OPTIONAL.has(cc) ? 'opcional' : 'no disponible';
+  const value = Math.round(Number(body.value) * 100) / 100;
+  if (!(value > 0 && value <= 10000)) return { regla, error: 'Escribe el valor de las piezas en dólares' };
+  const origen = /^[A-Z]{2}$/.test(String(body.origin || '')) ? String(body.origin) : '';
+  const hs = /^\d{6,10}$/.test(String(body.hs || '')) ? String(body.hs) : '';
+  const ciudad = String(body.city || '').replace(/[^\p{L}\p{N} .'-]/gu, '').trim().slice(0, 28);
+  const usd = c => (c / 100).toFixed(2);
+  const base = { ...query, mailClass: best ? best.mailClass : 'ALL', requestDutiesTaxesFees: true, itemValue: value };
+  if (ciudad) base.destinationCity = ciudad;
+  const item = { itemId: '1', itemValue: value, itemQuantity: 1 };
+  const variantes = [];
+  if (hs || origen) variantes.push([[hs && 'código HS', origen && 'origen'].filter(Boolean).join(' y ').replace(/^/, 'con '), { ...item, ...(origen ? { countryOfOrigin: origen } : {}), ...(hs ? { HSTariffNumber: hs } : {}) }]);
+  variantes.push(['solo con el valor', item]);
+  const intentos = [];
+  for (const [como, it] of variantes) {
+    let status = 0, raw = '', lista = [];
+    try {
+      await uspsWithTokens(env, false, async (token) => {
+        const r = await fetch(`${uspsBaseUrl()}${INTL_TOTAL_RATES_PATH}`, { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify({ ...base, items: [it] }) });
+        status = r.status; raw = await r.text();
+      }, 'intl-impuestos');
+      if (status >= 200 && status < 300) {
+        const d = JSON.parse(raw);
+        lista = (Array.isArray(d.rateOptions) ? d.rateOptions : []).map(o => {
+          const imp = intlParseDuties(o), op = intlParseRateList({ rateOptions: [o] })[0];
+          return imp && op ? { mailClass: op.mailClass, envio: op.cents, ...imp } : null;
+        }).filter(Boolean).sort((x, y) => (x.envio + x.total) - (y.envio + y.total));
+      }
+    } catch (e) { raw = raw || String((e && e.message) || e); }
+    intentos.push({ como, status, impuestos: !!lista.length, respuesta: lista.length ? '' : raw.slice(0, 1500) });
+    if (lista.length) {
+      const x = lista[0];
+      return { regla, como, servicio: x.mailClass, envio: usd(x.envio), aranceles: usd(x.duty), iva: usd(x.tax), gestion: usd(x.fee), impuestos: usd(x.total), total: usd(x.envio + x.total), intentos };
+    }
+  }
+  return { regla, error: 'USPS no devolvió impuestos', intentos };
+}
 // POST /usps/intl-test { country, pieces? } (sesión) — 8 dic: diagnóstico. Consulta USPS sin caché y
 // devuelve el estado HTTP, el error crudo (recortado) y las opciones que entiende el parser, para
 // saber por qué el checkout no pudo cotizar (permiso 403, campo 400, o ninguna opción usable).
@@ -9223,7 +9276,8 @@ async function handleUspsIntlTest(body, env, origin) {
     if (status >= 200 && status < 300) { try { const j = JSON.parse(raw); options = intlParseRateList(j); resumen = intlRateSummary(j); } catch (e) { error = 'respuesta no es JSON'; } }
   } catch (e) { error = String((e && e.message) || e).slice(0, 300); }
   const best = options.length ? intlChooseService(options, pkg, 0) : null;
-  return ok({ ok: status >= 200 && status < 300 && !!best, status, error, paquete: pkg, consulta: { ...query, originZIPCode: fromZip ? fromZip.slice(0, 3) + '**' : '' },
+  const impuestos = body && body.duties ? await intlDutiesProbe(env, body, query, best) : undefined;
+  return ok({ ok: status >= 200 && status < 300 && !!best, status, error, impuestos, paquete: pkg, consulta: { ...query, originZIPCode: fromZip ? fromZip.slice(0, 3) + '**' : '' },
     opciones: options.slice(0, 12).map(o => ({ servicio: o.mailClass, precio: (o.cents / 100).toFixed(2), producto: o.productName || '', isc: !!o.isc })),
     resumen,
     elegido: best ? { servicio: best.mailClass, precio: (best.cents / 100).toFixed(2) } : null,
