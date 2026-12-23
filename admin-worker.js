@@ -4652,9 +4652,17 @@ ${ctaHtml}
 // justo después de persistir el pedido de verdad (nunca antes, nunca en un reintento).
 // 7 dic: nota del envío internacional estimado (pedido de Robin) debajo de la línea de envío.
 function intlEmailNote(info, lang) {
-  const txt = lang === 'en'
-    ? `${esc(info.servicio || 'USPS')}. Estimated international shipping. The final cost may vary depending on the shipping date and the package's actual weight; if it changes, we'll contact you before shipping.`
-    : `${esc(info.servicio || 'USPS')}. Envío internacional estimado. El costo final puede variar según la fecha de envío y el peso real del paquete; si cambia, te contactamos antes de enviar.`;
+  const en = lang === 'en';
+  const base = en
+    ? `${esc(info.servicio || 'USPS')}. Estimated international shipping. Shipping prices and import taxes are for reference only: USPS sets the final amounts on the day the shipment is confirmed. If the amount changes, we'll contact you before shipping.`
+    : `${esc(info.servicio || 'USPS')}. Envío internacional estimado. El precio del envío y los impuestos de importación son referenciales: los valores finales los define USPS el día en que se confirma el envío. Si el valor cambia, te contactamos antes de enviar.`;
+  const ar = Number(info.aranceles) || 0;
+  const tax = ar > 0
+    ? (en ? `Shipping includes $${ar.toFixed(2)} of estimated prepaid import duties and taxes, required by USPS.` : `El envío incluye $${ar.toFixed(2)} de aranceles e impuestos de importación prepagados (estimado), exigidos por USPS.`)
+    : INTL_DDP_REQUIRED.has(info.pais)
+      ? (en ? 'USPS requires import duties and taxes to be prepaid for this country. They are not included: we will confirm the amount you need to pay before shipping.' : 'USPS exige pagar por adelantado los aranceles e impuestos de importación de este país. No están incluidos: te confirmamos el monto que debes pagar antes de enviar.')
+      : (en ? "You will probably have to pay import duties and taxes when you receive the package, according to your country's rules." : 'Es probable que tengas que pagar aranceles e impuestos de importación al recibir el paquete, según las reglas de tu país.');
+  const txt = base + ' ' + tax;
   return `<tr><td colspan="2" style="padding:0 0 6px;text-align:left;font-family:Arial,Helvetica,sans-serif;font-size:11px;line-height:1.5;color:#96486F;font-style:italic;">${txt}</td></tr>`;
 }
 function orderConfirmationEmailContent(order, lang) {
@@ -9195,7 +9203,7 @@ function intlChooseService(options, pkg, valueCents) {
 // 23 dic: impuestos de importación (USPS Delivered Duty Paid). Misma API y mismo permiso que el envío
 // (spec international-prices v3.3.12): POST /total-rates/search con requestDutiesTaxesFees + items →
 // rateOptions[].dutiesTaxesFeesQuote { packageFee, itemQuotes[]: { itemId, dutyPrice, taxPrice } }.
-// SOLO DIAGNÓSTICO: cotiza, no compra nada, y todavía no cambia lo que se cobra en la tienda.
+// El checkout suma estos impuestos al envío SOLO en INTL_DDP_REQUIRED (intlFetchDuties más abajo).
 const INTL_TOTAL_RATES_PATH = '/international-prices/v3/total-rates/search';
 // Destinos donde USPS EXIGE prepagar impuestos (faq.usps.com, vigente desde el 1 nov 2026) y donde es opcional.
 const INTL_DDP_REQUIRED = new Set(['AT', 'BE', 'DK', 'EE', 'FI', 'FR', 'GP', 'GF', 'MQ', 'AD', 'RE', 'YT', 'DE', 'IT', 'LU', 'MT', 'MC', 'NL', 'PT', 'SK', 'ES', 'SE']);
@@ -9283,6 +9291,53 @@ async function handleUspsIntlTest(body, env, origin) {
     elegido: best ? { servicio: best.mailClass, precio: (best.cents / 100).toFixed(2) } : null,
     respuesta: status >= 200 && status < 300 ? '' : raw.slice(0, 800) }, origin);
 }
+// 23 dic: aranceles e impuestos para el checkout. Devuelve centavos, o 0 si USPS no los dio (la tienda
+// avisa entonces que no están incluidos). Nunca lanza ni frena la cotización del envío.
+// Caché por (país, paquete, servicio, valor): la tienda y cacusa-square leen el mismo monto. Un fallo
+// también se guarda (10 min), para que las 2 rutas coincidan y no se insista contra USPS.
+const INTL_DUTY_CACHE_TTL = 6 * 3600;
+const INTL_DUTY_FAIL_TTL = 600;
+const INTL_DUTY_DAILY_BUDGET = 80;
+const INTL_DUTY_TIMEOUT_MS = 2500;
+const INTL_DUTY_HS = '711719'; // bisutería de metal común (también chapada)
+async function intlFetchDuties(env, cc, pkg, mailClass, valueCents) {
+  if (!INTL_DDP_REQUIRED.has(cc) || !(valueCents > 0)) return 0;
+  const key = `intlduty:v1:${cc}:${pkg.weightOz}:${pkg.lengthIn}x${pkg.widthIn}x${pkg.heightIn}:${mailClass}:${valueCents}`;
+  try {
+    const raw = env.CACUSA_KV ? await env.CACUSA_KV.get(key) : null;
+    if (raw !== null && /^\d+$/.test(raw)) return Number(raw);
+    if (!(await rateLimit(env, 'uspsduty', 'global', INTL_DUTY_DAILY_BUDGET, 86400))) return 0;
+    let fromZip = '';
+    try { fromZip = String(JSON.parse(env.USPS_FROM_ADDRESS || '{}').ZIPCode || '').trim().split('-')[0]; } catch (_) {}
+    const value = valueCents / 100;
+    const item = { itemId: '1', itemValue: value, itemQuantity: 1 };
+    let cents = 0;
+    for (const it of [{ ...item, HSTariffNumber: INTL_DUTY_HS }, item]) {
+      try {
+        const d = await uspsWithTokens(env, false, async (token) => {
+          const r = await fetch(`${uspsBaseUrl()}${INTL_TOTAL_RATES_PATH}`, {
+            method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', Accept: 'application/json' },
+            signal: AbortSignal.timeout(INTL_DUTY_TIMEOUT_MS),
+            body: JSON.stringify({
+              originZIPCode: fromZip, destinationCountryCode: cc, weight: Math.round((pkg.weightOz / 16) * 10000) / 10000,
+              length: pkg.lengthIn, width: pkg.widthIn, height: pkg.heightIn, mailClass, priceType: 'COMMERCIAL', mailingDate: intlTodayEt(),
+              requestDutiesTaxesFees: true, itemValue: value, items: [it],
+            }),
+          });
+          if (!r.ok) throw uspsError(`USPS impuestos (${r.status}): ${(await r.text()).slice(0, 300)}`, r.status);
+          return r.json();
+        }, 'intl-impuestos');
+        const totals = (d && Array.isArray(d.rateOptions) ? d.rateOptions : [])
+          .filter(o => intlParseRateList({ rateOptions: [o] }).some(x => x.mailClass === mailClass))
+          .map(intlParseDuties).filter(x => x && x.total > 0).map(x => x.total);
+        // Tope de cordura: más que el valor de las piezas + $60 no se cobra solo.
+        if (totals.length && Math.min(...totals) <= valueCents + 6000) { cents = Math.min(...totals); break; }
+      } catch (e) { console.error('intl impuestos:', String((e && e.message) || e).slice(0, 300)); }
+    }
+    if (env.CACUSA_KV) await env.CACUSA_KV.put(key, String(cents), { expirationTtl: cents ? INTL_DUTY_CACHE_TTL : INTL_DUTY_FAIL_TTL });
+    return cents;
+  } catch (e) { console.error('intl impuestos:', String((e && e.message) || e).slice(0, 300)); return 0; }
+}
 // Cotización completa. Devuelve { ok:true, ... } o { ok:false, code } (nunca lanza).
 async function intlShipQuote(env, { country, pieces, valueCents }) {
   const cc = String(country || '').toUpperCase();
@@ -9298,10 +9353,13 @@ async function intlShipQuote(env, { country, pieces, valueCents }) {
   catch (e) { console.error('intl-ship-quote USPS:', String(e && e.message || e).slice(0, 300)); return { ok: false, code: (e && e.status === 429) ? 'BUSY' : 'USPS' }; }
   const best = intlChooseService(got.options, pkg, v);
   if (!best) return { ok: false, code: 'NO_SERVICE' };
+  // `cents` = lo que se cobra (envío + aranceles prepagados); `dutiesCents` = la parte de aranceles.
+  const dutiesCents = await intlFetchDuties(env, cc, pkg, best.mailClass, v);
+  const cents = best.cents + dutiesCents;
   return {
     ok: true, estimated: true, country: cc,
     mailClass: best.mailClass, service: INTL_SERVICE_NAMES[best.mailClass],
-    cents: best.cents, amount: +(best.cents / 100).toFixed(2),
+    cents, amount: +(cents / 100).toFixed(2), dutiesCents,
     package: pkg, pieces: n, firstClassAllowed: pkg.weightOz <= INTL_FC_MAX_WEIGHT_OZ && v <= INTL_FC_MAX_VALUE_CENTS,
     productDefinition: best.productDefinition || '', quotedAt: got.at || null, cached: !!got.cached,
   };
@@ -9313,14 +9371,16 @@ async function handleIntlShipQuote(body, env, origin, request, internal) {
   const q = await intlShipQuote(env, { country: body && body.country, pieces: body && body.pieces, valueCents: body && body.valueCents });
   if (!q.ok) return ok({ ok: false, code: q.code }, origin);
   // A la tienda solo lo que muestra; cacusa-square recibe además el paquete (va al pedido).
-  const pub = { ok: true, estimated: true, country: q.country, mailClass: q.mailClass, service: q.service, cents: q.cents, amount: q.amount, productDefinition: q.productDefinition };
+  const pub = { ok: true, estimated: true, country: q.country, mailClass: q.mailClass, service: q.service, cents: q.cents, amount: q.amount, dutiesCents: q.dutiesCents, productDefinition: q.productDefinition };
   // 8 dic: días estimados de USPS (International Service Standards) solo para la tienda. Si falla,
   // la cotización sale igual, sin días.
   if (!internal) {
     const std = await intlServiceStandard(env, q.country, q.mailClass);
     if (std) { pub.deliveryMessage = std.message; if (std.days) pub.deliveryDays = std.days; }
   }
-  return ok(internal ? { ...pub, package: q.package, pieces: q.pieces, quotedAt: q.quotedAt, cached: q.cached } : pub, origin);
+  // cacusa-square usa `service` en el recibo y devuelve `package` tal cual en el pedido: así el
+  // desglose de aranceles llega al panel sin cambiar ese Worker.
+  return ok(internal ? { ...pub, service: q.dutiesCents ? `${q.service} + aranceles e impuestos prepagados` : q.service, package: { ...q.package, arancelesCents: q.dutiesCents }, pieces: q.pieces, quotedAt: q.quotedAt, cached: q.cached } : pub, origin);
 }
 // Lo que se guarda en el pedido (solo camino trusted, desde cacusa-square): lo mínimo para que
 // Robin haga la guía en Click-N-Ship. Nunca datos que no vengan del servidor.
@@ -9337,6 +9397,7 @@ function intlShipInfoForOrder(v) {
     cotizado: Math.round(num(v.amount, 1000) * 100) / 100,
     pesoOz: num(p.weightOz, 2000),
     medidasIn: [num(p.lengthIn, 200), num(p.widthIn, 200), num(p.heightIn, 200)],
+    aranceles: Math.round(num(p.arancelesCents, 100000)) / 100,
     piezas: Math.floor(num(v.pieces, INTL_MAX_PIECES)),
     estimado: true,
     cotizadoAt: typeof v.quotedAt === 'string' ? v.quotedAt.slice(0, 30) : undefined,
