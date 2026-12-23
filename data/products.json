@@ -1,6 +1,6 @@
 {
   "version": "1.0",
-  "lastUpdated": "2026-12-23T13:14:25.169Z",
+  "lastUpdated": "2026-12-23T13:43:06.408Z",
   "updatedBy": "robin.gonzalez",
   "whatsapp": "+17867375336",
   "config": {
@@ -532,7 +532,8 @@
         "1798027762099",
         "1798027903542",
         "1798030991881",
-        "1798031660478"
+        "1798031660478",
+        "1798033382950"
       ]
     },
     "campaign": {
@@ -555,7 +556,7 @@
     },
     "skuSeq": {
       "AN": 33,
-      "PU": 38,
+      "PU": 39,
       "HO": 2,
       "CA": 24,
       "EC": 1,
@@ -2305,14 +2306,14 @@
       "sku": "PU010",
       "promo": null,
       "similar": [
+        1798031660478,
         1783440355036,
         1781977774245,
         1798027762099,
         1798023886503,
         1798029985253,
         1781878560407,
-        1798027408187,
-        1798027670812
+        1798027408187
       ]
     },
     {
@@ -2664,11 +2665,11 @@
         1788540460219,
         1789830883898,
         1781473627668,
+        1798031660478,
         1781875334358,
         1789831746751,
         1783440355036,
-        1781877358815,
-        1781885197196
+        1781877358815
       ]
     },
     {
@@ -2798,9 +2799,9 @@
         1781877227517,
         1798024622758,
         1789832318279,
+        1798031660478,
         1781880340918,
-        1788923140476,
-        1798027408187
+        1788923140476
       ]
     },
     {
@@ -2865,8 +2866,8 @@
         1789831746751,
         1781877944864,
         1,
-        1798026872790,
-        1788922298558
+        1798031660478,
+        1798026872790
       ]
     },
     {
@@ -3632,13 +3633,13 @@
       "promo": null,
       "similar": [
         1789840051998,
+        1798031660478,
         1786308585824,
         1798023886503,
         1781885271521,
         1789840143477,
         1798026217392,
-        1798029985253,
-        1798024717110
+        1798029985253
       ]
     },
     {
@@ -4587,10 +4588,10 @@
         1798027762099,
         1798030991881,
         1798026548663,
+        1798031660478,
         1798026872790,
         1798023589527,
-        1798027903542,
-        1798026217392
+        1798027903542
       ]
     },
     {
@@ -4621,11 +4622,11 @@
         1798026548663,
         1798029985253,
         1798026872790,
+        1798031660478,
         1798026478088,
         1798027762099,
         1798023589527,
-        1798027408187,
-        1798024622758
+        1798027408187
       ]
     },
     {
@@ -4642,16 +4643,51 @@
       "personalized": false,
       "available": true,
       "imageUrl": "https://cacusabytaitus.com/ui_kits/store/images/1798031481763_3310a921_7096_4986_afed_d3ee3f893938_jpe.webp",
-      "focalX": 50,
-      "focalY": 50,
-      "zoom": 1,
+      "focalX": 50.44444444444446,
+      "focalY": 62.77777777777768,
+      "zoom": 0.85,
       "material": "Hilo",
       "images": [
         "https://cacusabytaitus.com/ui_kits/store/images/1798031514955_ef45a755_a0fc_4a5f_8ddc_d4bdbd4820b4_jpe.webp"
       ],
       "id": 1798031660478,
       "promo": null,
-      "sku": "PU038"
+      "sku": "PU038",
+      "similar": [
+        1798029985253,
+        1798030991881,
+        1798026548663,
+        1798027762099,
+        1798026478088,
+        1798023589527,
+        1786328384393,
+        1798026872790
+      ]
+    },
+    {
+      "name": "Pulsera de cuerda roja con dije redondo esmaltado",
+      "name_en": "Red Cord Bracelet with Enamel Round Charm",
+      "category": "Pulseras",
+      "price": 25,
+      "oldPrice": null,
+      "img": "collar",
+      "color": "rose",
+      "tag": null,
+      "description": "Pulsera ajustable tejida en cuerda roja, con un dije dorado redondo esmaltado en rojo con la palabra Fé grabada. Es una pieza de fe y protección para llevar todos los días, sola o combinada con tus otras pulseras. Un detalle especial para regalar a quien tiene la fe muy presente en su vida.",
+      "description_en": "Adjustable red cord bracelet with a round gold charm enameled in red and engraved with the word Fé. It is a piece of faith and protection to wear every day, alone or stacked with your other bracelets. A special gift for someone whose faith is important in their life.",
+      "personalized": false,
+      "available": true,
+      "imageUrl": "https://cacusabytaitus.com/ui_kits/store/images/1798033239468_aac05ade_b77e_479e_8aed_03db4e5dc7dc_jpe.webp",
+      "focalX": 50,
+      "focalY": 50,
+      "zoom": 1,
+      "material": "Hilo",
+      "images": [
+        "https://cacusabytaitus.com/ui_kits/store/images/1798033344992_81c4c302_cd7b_4d07_8d38_f2366d0cc32c_jpe.webp"
+      ],
+      "id": 1798033382950,
+      "promo": null,
+      "sku": "PU039"
     }
   ],
   "combos": []
