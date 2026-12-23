@@ -110,7 +110,7 @@
        original; si falla la original, se ve el degradado de marca. Un solo listener en captura,
        sin onerror en línea, registrado antes de que se pinte ninguna <img>. -->
   <script>(function(){if(window.__cacusaImgFb)return;window.__cacusaImgFb=1;document.addEventListener('error',function(e){var i=e.target;if(!i||i.tagName!=='IMG')return;var o=i.getAttribute('data-src-orig');if(o){i.removeAttribute('data-src-orig');i.removeAttribute('srcset');i.removeAttribute('sizes');i.src=o;return;}var g=i.getAttribute('data-grad');if(g!==null){i.removeAttribute('data-grad');i.style.display='none';if(i.parentElement)i.parentElement.style.background=g||'var(--grad)';}},true);})();</script>
-  <link rel="stylesheet" href="/ui_kits/store/styles.css?v=7c988d030a">
+  <link rel="stylesheet" href="/ui_kits/store/styles.css?v=a0274368d9">
 <!-- STATIC_PRODUCT_SCHEMA:START -->
 <!-- Generado automáticamente — no editar a mano, ver .github/workflows/product-schema.yml -->
 <script type="application/ld+json" id="ld-storelist">{"@context":"https://schema.org","@type":"ItemList","itemListElement":[{"@type":"ListItem","position":1,"url":"https://cacusabytaitus.com/en/ui_kits/store/producto/silver-wide-ear-cuff-1781878560407/","name":"Silver Wide Ear Cuff"}]}</script>
@@ -645,6 +645,7 @@
         <div class="co-totals">
           <div class="co-line"><span>Subtotal</span><strong id="coSubtotal">$0</strong></div>
           <div class="co-line"><span><span class="t-es">Envío</span><span class="t-en">Shipping</span></span><strong id="coEnvio"><span class="t-es">Por calcular</span><span class="t-en">To be calculated</span></strong></div>
+          <div class="co-line" id="coDutyLine" hidden><span><span class="t-es">Aranceles e impuestos prepagados</span><span class="t-en">Prepaid duties and taxes</span></span><strong id="coAranceles"></strong></div>
           <div class="co-ship-hint" id="coShipHint" role="status" aria-live="polite"></div>
           <p class="co-ship-intl" id="coShipIntl" role="note" hidden></p>
           <div class="co-line" id="coTaxLine" style="display:none"><span id="coTaxLabel"><span class="t-es">Impuesto</span><span class="t-en">Tax</span></span><strong id="coImpuesto">$0</strong></div>
@@ -723,7 +724,7 @@
   </div>
 </div>
 
-<script src="/en/ui_kits/store/app.js?v=df3524dcb9"></script>
+<script src="/en/ui_kits/store/app.js?v=7ce421d08a"></script>
 <script src="/ui_kits/store/store-extras.js?v=a53245104c"></script>
 </body>
 </html>
