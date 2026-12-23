@@ -2756,8 +2756,13 @@ function _syncIntlMode() {
   Object.keys(NOSHIP_COPY).forEach(sel => {
     const el = document.querySelector(sel); if (!el) return;
     if (el.dataset.origCopy === undefined) el.dataset.origCopy = el.textContent;
-    const tax = !none && sel.startsWith('#coIntlNote') ? _intlTaxText(_coCountryCode()) : '';
-    const txt = none ? NOSHIP_COPY[sel] : el.dataset.origCopy + (tax ? ' ' + tax : '');
+    // 23 dic: con cotización, el detalle (referencial, aranceles, 4%) va SOLO en el resumen (#coShipIntl).
+    // Si USPS no dio precio ese aviso no sale: aquí se dice cómo seguir y qué pasa con los aranceles.
+    const cc = _coCountryCode();
+    const fail = !none && sel.startsWith('#coIntlNote') && !!cc && _intlState(cc).status === 'fail';
+    const txt = none ? NOSHIP_COPY[sel] : fail
+      ? (en ? 'International shipping with USPS: we arrange the cost with you on WhatsApp. ' : 'Envío internacional con USPS: coordinamos el costo contigo por WhatsApp. ') + _intlTaxText(cc)
+      : el.dataset.origCopy;
     if (el.textContent !== txt) el.textContent = txt;
   });
   const pay = document.getElementById('coIntlPay'); if (pay) pay.hidden = !waOnly;
