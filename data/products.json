@@ -1,6 +1,6 @@
 {
   "version": "1.0",
-  "lastUpdated": "2026-12-23T11:23:47.874Z",
+  "lastUpdated": "2026-12-23T11:32:10.760Z",
   "updatedBy": "robin.gonzalez",
   "whatsapp": "+17867375336",
   "config": {
@@ -543,7 +543,7 @@
     },
     "skuSeq": {
       "AN": 33,
-      "PU": 23,
+      "PU": 24,
       "HO": 2,
       "CA": 24,
       "EC": 1,
@@ -833,12 +833,12 @@
       "similar": [
         1798023886503,
         1798024717110,
+        1798025020999,
         1798023372750,
         1798023589527,
         1781473015877,
         1781977774245,
-        1781877227517,
-        1781399974669
+        1781877227517
       ]
     },
     {
@@ -927,11 +927,11 @@
         1798023372750,
         1789840051998,
         1798023886503,
+        1798025020999,
         1781400451404,
         1798024717110,
         1789840143477,
-        1786328384393,
-        1798024424237
+        1786328384393
       ]
     },
     {
@@ -3491,10 +3491,10 @@
         1798023886503,
         1798024622758,
         1798023372750,
+        1798025020999,
         1781473015877,
         1798024717110,
-        1798024424237,
-        1786328384393
+        1798024424237
       ]
     },
     {
@@ -3855,14 +3855,14 @@
       "promo": null,
       "sku": "PU017",
       "similar": [
+        1798025020999,
         1798023886503,
         1798024622758,
         1798024424237,
         1798024717110,
         1789840051998,
         1781473015877,
-        1781400451404,
-        1798023589527
+        1781400451404
       ]
     },
     {
@@ -3896,11 +3896,11 @@
         1798024622758,
         1798024717110,
         1798023886503,
+        1798025020999,
         1798023372750,
         1781400451404,
         1783440355036,
-        1788449850640,
-        1785469196142
+        1788449850640
       ]
     },
     {
@@ -3931,14 +3931,14 @@
       "promo": null,
       "sku": "PU019",
       "similar": [
+        1798025020999,
         1798024717110,
         1798023372750,
         1798024622758,
         1798024424237,
         1789840051998,
         1798023589527,
-        1781400451404,
-        1781473015877
+        1781400451404
       ]
     },
     {
@@ -3971,12 +3971,12 @@
       "similar": [
         1798023372750,
         1798024622758,
+        1798025020999,
         1798024717110,
         1798023886503,
         1789840051998,
         1785469196142,
-        1788449850640,
-        1781473015877
+        1788449850640
       ]
     },
     {
@@ -4007,14 +4007,14 @@
       "promo": null,
       "sku": "PU021",
       "similar": [
+        1798025020999,
         1798024717110,
         1798023372750,
         1798023886503,
         1798024424237,
         1798023589527,
         1789840051998,
-        1785469196142,
-        1783440355036
+        1785469196142
       ]
     },
     {
@@ -4045,14 +4045,14 @@
       "promo": null,
       "sku": "PU022",
       "similar": [
+        1798025020999,
         1798023886503,
         1798024622758,
         1798023372750,
         1798024424237,
         1798023589527,
         1781400451404,
-        1789840051998,
-        1783440355036
+        1789840051998
       ]
     },
     {
@@ -4081,7 +4081,45 @@
       ],
       "id": 1798025020999,
       "promo": null,
-      "sku": "PU023"
+      "sku": "PU023",
+      "similar": [
+        1798024717110,
+        1798023886503,
+        1798023372750,
+        1798024622758,
+        1798024424237,
+        1798023589527,
+        1789840051998,
+        1781400451404
+      ]
+    },
+    {
+      "name": "Pulsera de ónix mate y dije inspirado en Darth Vader dorado",
+      "name_en": "Matte Onyx and Gold Darth Vader Bracelet",
+      "category": "Pulseras",
+      "price": 25,
+      "oldPrice": null,
+      "img": "collar",
+      "color": "rose",
+      "tag": null,
+      "description": "Pulsera ajustable tejida con cuentas de ónix negro mate, con dos cuentas doradas y una pieza central dorada con la figura inspirada en Darth Vader. Es una pieza divertida y con carácter, ideal para llevar todos los días, sola o combinada con tus otras pulseras.",
+      "description_en": "Adjustable woven bracelet with matte black onyx beads, two gold beads and a central gold Darth Vader figure. It is a fun piece with character, ideal to wear every day, alone or stacked with your other bracelets.",
+      "personalized": false,
+      "available": true,
+      "imageUrl": "https://cacusabytaitus.com/ui_kits/store/images/1798025378769_img_2845_png.webp",
+      "focalX": 50,
+      "focalY": 50,
+      "zoom": 1,
+      "material": "Piedras",
+      "images": [
+        "https://cacusabytaitus.com/ui_kits/store/images/1798025435622_img_2844_png.webp"
+      ],
+      "extraCategories": [
+        "Hombres"
+      ],
+      "id": 1798025523789,
+      "promo": null,
+      "sku": "PU024"
     }
   ],
   "combos": []
