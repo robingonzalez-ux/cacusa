@@ -1,6 +1,6 @@
 {
   "version": "1.0",
-  "lastUpdated": "2026-12-23T12:09:30.993Z",
+  "lastUpdated": "2026-12-23T12:11:47.379Z",
   "updatedBy": "robin.gonzalez",
   "whatsapp": "+17867375336",
   "config": {
@@ -529,7 +529,8 @@
         "1798027408187",
         "1798027570494",
         "1798027670812",
-        "1798027762099"
+        "1798027762099",
+        "1798027903542"
       ]
     },
     "campaign": {
@@ -552,7 +553,7 @@
     },
     "skuSeq": {
       "AN": 33,
-      "PU": 34,
+      "PU": 35,
       "HO": 2,
       "CA": 24,
       "EC": 1,
@@ -4499,6 +4500,31 @@
       "id": 1798027762099,
       "promo": null,
       "sku": "PU034"
+    },
+    {
+      "name": "Pulsera de cuerda negra con estrella de David y corazones",
+      "name_en": "Black Cord Bracelet with Star of David and Hearts",
+      "category": "Pulseras",
+      "price": 25,
+      "oldPrice": null,
+      "img": "collar",
+      "color": "rose",
+      "tag": null,
+      "description": "Pulsera ajustable tejida en cuerda negra, con una estrella de David dorada cubierta de cristales y una fila de corazones dorados también cubiertos de cristales. Es una pieza con encanto y significado para llevar todos los días, sola o combinada con tus otras pulseras. Un detalle especial para regalar a quien ama los símbolos con significado.",
+      "description_en": "Adjustable black cord bracelet featuring a gold Star of David and a row of gold hearts, both set with crystals. It is a meaningful, charming piece to wear every day, alone or stacked with your other bracelets. A special gift for someone who loves symbols with meaning.",
+      "personalized": false,
+      "available": true,
+      "imageUrl": "https://cacusabytaitus.com/ui_kits/store/images/1798027806584_img_2827_png.webp",
+      "focalX": 50,
+      "focalY": 50,
+      "zoom": 1,
+      "material": "Hilo",
+      "images": [
+        "https://cacusabytaitus.com/ui_kits/store/images/1798027858537_img_2826_png.webp"
+      ],
+      "id": 1798027903542,
+      "promo": null,
+      "sku": "PU035"
     }
   ],
   "combos": []
