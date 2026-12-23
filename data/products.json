@@ -1,6 +1,6 @@
 {
   "version": "1.0",
-  "lastUpdated": "2026-12-23T12:03:34.152Z",
+  "lastUpdated": "2026-12-23T12:06:13.513Z",
   "updatedBy": "robin.gonzalez",
   "whatsapp": "+17867375336",
   "config": {
@@ -526,7 +526,8 @@
         "1798026478088",
         "1798026548663",
         "1798026872790",
-        "1798027408187"
+        "1798027408187",
+        "1798027570494"
       ]
     },
     "campaign": {
@@ -549,7 +550,7 @@
     },
     "skuSeq": {
       "AN": 33,
-      "PU": 31,
+      "PU": 32,
       "HO": 2,
       "CA": 24,
       "EC": 1,
@@ -4390,6 +4391,34 @@
       "id": 1798027408187,
       "promo": null,
       "sku": "PU031"
+    },
+    {
+      "name": "Pulsera de ónix mate y citrino con cristales",
+      "name_en": "Matte Onyx and Citrine Bracelet with Crystals",
+      "category": "Pulseras",
+      "price": 25,
+      "oldPrice": null,
+      "img": "collar",
+      "color": "rose",
+      "tag": null,
+      "description": "Pulsera ajustable tejida con cuentas de ónix negro mate y tres cuentas centrales de citrino en tonos amarillo miel, separadas por dos rondanas con cristales. Es una pieza sobria y luminosa, ideal para llevar todos los días, sola o combinada con tus otras pulseras.",
+      "description_en": "Adjustable woven bracelet with matte black onyx beads and three central citrine beads in honey yellow tones, separated by two crystal-set spacers. It is a sober yet luminous piece, ideal to wear every day, alone or stacked with your other bracelets.",
+      "personalized": false,
+      "available": true,
+      "imageUrl": "https://cacusabytaitus.com/ui_kits/store/images/1798027473662_img_2825_png.webp",
+      "focalX": 50,
+      "focalY": 50,
+      "zoom": 1,
+      "material": "Piedras",
+      "images": [
+        "https://cacusabytaitus.com/ui_kits/store/images/1798027544007_img_2824_png.webp"
+      ],
+      "extraCategories": [
+        "Hombres"
+      ],
+      "id": 1798027570494,
+      "promo": null,
+      "sku": "PU032"
     }
   ],
   "combos": []
