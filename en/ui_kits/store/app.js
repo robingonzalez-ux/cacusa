@@ -2667,11 +2667,23 @@ function _intlDaysText(d) {
     ? 'Estimated delivery in ' + n + (dd.business ? ' business' : '') + (one ? ' day' : ' days')
     : 'Entrega estimada en ' + n + (one ? ' día' : ' días') + (dd.business ? (one ? ' hábil' : ' hábiles') : '');
 }
+// 23 dic: destinos donde USPS EXIGE prepagar aranceles e impuestos (faq.usps.com, desde el 1 nov 2026;
+// misma lista que INTL_DDP_REQUIRED en cacusa-admin). En el resto los paga quien recibe.
+const INTL_DDP_REQUIRED = 'AT BE DK EE FI FR GP GF MQ AD RE YT DE IT LU MT MC NL PT SK ES SE'.split(' ');
+function _intlTaxText(cc) {
+  if (!cc) return '';
+  const en = __LANG === 'en';
+  return INTL_DDP_REQUIRED.includes(cc)
+    ? (en ? 'Prepaid duties: USPS requires import duties and taxes to be prepaid for this country. They are not included in this total yet: we will confirm the amount you need to pay before shipping.'
+      : 'Aranceles prepagados: USPS exige pagar por adelantado los aranceles e impuestos de importación de este país. Todavía no están incluidos en este total: te confirmamos el monto que debes pagar antes de enviar.')
+    : (en ? 'Duties are not prepaid for this country: you will probably have to pay import duties and taxes when you receive the package, according to your country\'s rules. They are not included in this total.'
+      : 'Para este país los aranceles no van prepagados: es probable que tengas que pagar aranceles e impuestos de importación al recibir el paquete, según las reglas de tu país. No están incluidos en este total.');
+}
 function _intlNoteText(service, days) {
   const head = [service, days].filter(Boolean).join(' — ');
   return (head ? head + '. ' : '') + (__LANG === 'en'
-    ? "Estimated international shipping. Shipping prices and import taxes are for reference only: USPS sets the final amounts on the day the shipment is confirmed. Your country's import taxes are not included in this total. If the amount changes, we'll contact you before shipping."
-    : 'Envío internacional estimado. El precio del envío y los impuestos de importación son referenciales: los valores finales los define USPS el día en que se confirma el envío. Los impuestos de tu país no están incluidos en este total. Si el valor cambia, te contactamos antes de enviar.');
+    ? "Estimated international shipping. Shipping prices and import taxes are for reference only: USPS sets the final amounts on the day the shipment is confirmed. If the amount changes, we'll contact you before shipping. " + _intlTaxText(_coCountryCode())
+    : 'Envío internacional estimado. El precio del envío y los impuestos de importación son referenciales: los valores finales los define USPS el día en que se confirma el envío. Si el valor cambia, te contactamos antes de enviar. ' + _intlTaxText(_coCountryCode()));
 }
 function _coPreselectCountry() {
   const sel = document.getElementById('coPais');
@@ -2735,7 +2747,9 @@ function _syncIntlMode() {
   Object.keys(NOSHIP_COPY).forEach(sel => {
     const el = document.querySelector(sel); if (!el) return;
     if (el.dataset.origCopy === undefined) el.dataset.origCopy = el.textContent;
-    el.textContent = none ? NOSHIP_COPY[sel] : el.dataset.origCopy;
+    const tax = !none && sel.startsWith('#coIntlNote') ? _intlTaxText(_coCountryCode()) : '';
+    const txt = none ? NOSHIP_COPY[sel] : el.dataset.origCopy + (tax ? ' ' + tax : '');
+    if (el.textContent !== txt) el.textContent = txt;
   });
   const pay = document.getElementById('coIntlPay'); if (pay) pay.hidden = !waOnly;
   const step2 = document.getElementById('coStep2');
