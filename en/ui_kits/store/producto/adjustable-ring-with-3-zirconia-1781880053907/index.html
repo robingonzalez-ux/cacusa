@@ -110,7 +110,7 @@
        original; si falla la original, se ve el degradado de marca. Un solo listener en captura,
        sin onerror en línea, registrado antes de que se pinte ninguna <img>. -->
   <script>(function(){if(window.__cacusaImgFb)return;window.__cacusaImgFb=1;document.addEventListener('error',function(e){var i=e.target;if(!i||i.tagName!=='IMG')return;var o=i.getAttribute('data-src-orig');if(o){i.removeAttribute('data-src-orig');i.removeAttribute('srcset');i.removeAttribute('sizes');i.src=o;return;}var g=i.getAttribute('data-grad');if(g!==null){i.removeAttribute('data-grad');i.style.display='none';if(i.parentElement)i.parentElement.style.background=g||'var(--grad)';}},true);})();</script>
-  <link rel="stylesheet" href="/ui_kits/store/styles.css?v=7c988d030a">
+  <link rel="stylesheet" href="/ui_kits/store/styles.css?v=a0274368d9">
 <!-- STATIC_PRODUCT_SCHEMA:START -->
 <!-- Generado automáticamente — no editar a mano, ver .github/workflows/product-schema.yml -->
 <script type="application/ld+json" id="ld-product">{"@context":"https://schema.org","@graph":[{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"CACUSA","item":"https://cacusabytaitus.com/en/"},{"@type":"ListItem","position":2,"name":"Store","item":"https://cacusabytaitus.com/en/ui_kits/store/"},{"@type":"ListItem","position":3,"name":"Rings","item":"https://cacusabytaitus.com/en/ui_kits/store/categoria/anillos/"},{"@type":"ListItem","position":4,"name":"Adjustable Ring with 3 Zirconia","item":"https://cacusabytaitus.com/en/ui_kits/store/producto/adjustable-ring-with-3-zirconia-1781880053907/"}]},{"@type":"Product","name":"Adjustable Ring with 3 Zirconia","description":"Adjustable ring in 18k gold plating with three sparkling zirconia. Simple, elegant and versatile, it suits any occasion. Since it is adjustable, it fits your finger without worrying about size. Wear it alone or with other gold rings for a stacked look.","url":"https://cacusabytaitus.com/en/ui_kits/store/producto/adjustable-ring-with-3-zirconia-1781880053907/","sku":"1781880053907","brand":{"@type":"Brand","name":"CACUSA by Taitus"},"offers":{"@type":"Offer","priceCurrency":"USD","price":"21","validFrom":"2026-06-19","priceValidUntil":"2027-12-31","itemCondition":"https://schema.org/NewCondition","availability":"https://schema.org/OutOfStock","url":"https://cacusabytaitus.com/en/ui_kits/store/producto/adjustable-ring-with-3-zirconia-1781880053907/","seller":{"@type":"Organization","@id":"https://cacusabytaitus.com/#organization","name":"CACUSA by Taitus"},"shippingDetails":[{"@type":"OfferShippingDetails","shippingRate":{"@type":"MonetaryAmount","value":"10.00","currency":"USD"},"shippingDestination":{"@type":"DefinedRegion","addressCountry":"EC"},"deliveryTime":{"@type":"ShippingDeliveryTime","handlingTime":{"@type":"QuantitativeValue","minValue":5,"maxValue":10,"unitCode":"DAY"},"transitTime":{"@type":"QuantitativeValue","minValue":1,"maxValue":2,"unitCode":"DAY"}}},{"@type":"OfferShippingDetails","shippingRate":{"@type":"MonetaryAmount","value":"10.00","currency":"USD"},"shippingDestination":{"@type":"DefinedRegion","addressCountry":"US"},"deliveryTime":{"@type":"ShippingDeliveryTime","handlingTime":{"@type":"QuantitativeValue","minValue":5,"maxValue":10,"unitCode":"DAY"},"transitTime":{"@type":"QuantitativeValue","minValue":2,"maxValue":5,"unitCode":"DAY"}}}],"hasMerchantReturnPolicy":{"@type":"MerchantReturnPolicy","applicableCountry":["EC","US"],"returnPolicyCategory":"https://schema.org/MerchantReturnFiniteReturnWindow","merchantReturnDays":2,"returnMethod":"https://schema.org/ReturnByMail","returnFees":"https://schema.org/FreeReturn","refundType":"https://schema.org/ExchangeRefund","merchantReturnLink":"https://cacusabytaitus.com/devoluciones.html"}},"image":["https://cacusabytaitus.com/ui_kits/store/images/1781880012052_image_jpg.webp"],"material":"Baño de oro 18k"}]}</script>
@@ -651,6 +651,7 @@
         <div class="co-totals">
           <div class="co-line"><span>Subtotal</span><strong id="coSubtotal">$0</strong></div>
           <div class="co-line"><span><span class="t-es">Envío</span><span class="t-en">Shipping</span></span><strong id="coEnvio"><span class="t-es">Por calcular</span><span class="t-en">To be calculated</span></strong></div>
+          <div class="co-line" id="coDutyLine" hidden><span><span class="t-es">Aranceles e impuestos prepagados</span><span class="t-en">Prepaid duties and taxes</span></span><strong id="coAranceles"></strong></div>
           <div class="co-ship-hint" id="coShipHint" role="status" aria-live="polite"></div>
           <p class="co-ship-intl" id="coShipIntl" role="note" hidden></p>
           <div class="co-line" id="coTaxLine" style="display:none"><span id="coTaxLabel"><span class="t-es">Impuesto</span><span class="t-en">Tax</span></span><strong id="coImpuesto">$0</strong></div>
@@ -729,7 +730,7 @@
   </div>
 </div>
 
-<script src="/en/ui_kits/store/app.js?v=df3524dcb9"></script>
+<script src="/en/ui_kits/store/app.js?v=7ce421d08a"></script>
 <script src="/ui_kits/store/store-extras.js?v=a53245104c"></script>
 </body>
 </html>
