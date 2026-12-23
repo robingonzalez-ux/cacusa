@@ -4658,11 +4658,12 @@ function intlEmailNote(info, lang) {
     : `${esc(info.servicio || 'USPS')}. Envío internacional estimado. El precio del envío y los impuestos de importación son referenciales: los valores finales los define USPS el día en que se confirma el envío. Si el valor cambia, te contactamos antes de enviar.`;
   const ar = Number(info.aranceles) || 0;
   const tax = ar > 0
-    ? (en ? `Shipping includes $${ar.toFixed(2)} of estimated prepaid import duties and taxes, required by USPS.` : `El envío incluye $${ar.toFixed(2)} de aranceles e impuestos de importación prepagados (estimado), exigidos por USPS.`)
+    ? (en ? `Shipping includes $${ar.toFixed(2)} of prepaid import duties, taxes and handling (estimated); USPS requires them to be prepaid.` : `El envío incluye $${ar.toFixed(2)} de aranceles, impuestos y gestión (estimado); USPS exige prepagarlos.`)
     : INTL_DDP_REQUIRED.has(info.pais)
       ? (en ? 'USPS requires import duties and taxes to be prepaid for this country. They are not included: we will confirm the amount you need to pay before shipping.' : 'USPS exige pagar por adelantado los aranceles e impuestos de importación de este país. No están incluidos: te confirmamos el monto que debes pagar antes de enviar.')
       : (en ? "You will probably have to pay import duties and taxes when you receive the package, according to your country's rules." : 'Es probable que tengas que pagar aranceles e impuestos de importación al recibir el paquete, según las reglas de tu país.');
-  const txt = base + ' ' + tax;
+  const fee = info.gestionPct > 0 ? (en ? ` International charges include a ${info.gestionPct}% handling fee for card payment.` : ` Los cargos internacionales incluyen ${info.gestionPct}% de gestión por pago con tarjeta.`) : '';
+  const txt = base + ' ' + tax + fee;
   return `<tr><td colspan="2" style="padding:0 0 6px;text-align:left;font-family:Arial,Helvetica,sans-serif;font-size:11px;line-height:1.5;color:#96486F;font-style:italic;">${txt}</td></tr>`;
 }
 function orderConfirmationEmailContent(order, lang) {
@@ -9300,6 +9301,10 @@ const INTL_DUTY_FAIL_TTL = 600;
 const INTL_DUTY_DAILY_BUDGET = 80;
 const INTL_DUTY_TIMEOUT_MS = 2500;
 const INTL_DUTY_HS = '711719'; // bisutería de metal común (también chapada)
+// Decisión de Robin (23 dic): 4% sobre el envío internacional y los aranceles para cubrir la comisión
+// de la tarjeta (mismo % que el recargo de productos). La caché guarda siempre el monto puro de USPS.
+const INTL_FEE_PCT = 4;
+function intlWithFee(cents) { return Math.round(cents * (100 + INTL_FEE_PCT) / 100); }
 async function intlFetchDuties(env, cc, pkg, mailClass, valueCents) {
   if (!INTL_DDP_REQUIRED.has(cc) || !(valueCents > 0)) return 0;
   const key = `intlduty:v1:${cc}:${pkg.weightOz}:${pkg.lengthIn}x${pkg.widthIn}x${pkg.heightIn}:${mailClass}:${valueCents}`;
@@ -9354,12 +9359,13 @@ async function intlShipQuote(env, { country, pieces, valueCents }) {
   const best = intlChooseService(got.options, pkg, v);
   if (!best) return { ok: false, code: 'NO_SERVICE' };
   // `cents` = lo que se cobra (envío + aranceles prepagados); `dutiesCents` = la parte de aranceles.
-  const dutiesCents = await intlFetchDuties(env, cc, pkg, best.mailClass, v);
-  const cents = best.cents + dutiesCents;
+  const shipCents = intlWithFee(best.cents);
+  const dutiesCents = intlWithFee(await intlFetchDuties(env, cc, pkg, best.mailClass, v));
+  const cents = shipCents + dutiesCents;
   return {
     ok: true, estimated: true, country: cc,
     mailClass: best.mailClass, service: INTL_SERVICE_NAMES[best.mailClass],
-    cents, amount: +(cents / 100).toFixed(2), dutiesCents,
+    cents, amount: +(cents / 100).toFixed(2), dutiesCents, feePct: INTL_FEE_PCT,
     package: pkg, pieces: n, firstClassAllowed: pkg.weightOz <= INTL_FC_MAX_WEIGHT_OZ && v <= INTL_FC_MAX_VALUE_CENTS,
     productDefinition: best.productDefinition || '', quotedAt: got.at || null, cached: !!got.cached,
   };
@@ -9371,7 +9377,7 @@ async function handleIntlShipQuote(body, env, origin, request, internal) {
   const q = await intlShipQuote(env, { country: body && body.country, pieces: body && body.pieces, valueCents: body && body.valueCents });
   if (!q.ok) return ok({ ok: false, code: q.code }, origin);
   // A la tienda solo lo que muestra; cacusa-square recibe además el paquete (va al pedido).
-  const pub = { ok: true, estimated: true, country: q.country, mailClass: q.mailClass, service: q.service, cents: q.cents, amount: q.amount, dutiesCents: q.dutiesCents, productDefinition: q.productDefinition };
+  const pub = { ok: true, estimated: true, country: q.country, mailClass: q.mailClass, service: q.service, cents: q.cents, amount: q.amount, dutiesCents: q.dutiesCents, feePct: q.feePct, productDefinition: q.productDefinition };
   // 8 dic: días estimados de USPS (International Service Standards) solo para la tienda. Si falla,
   // la cotización sale igual, sin días.
   if (!internal) {
@@ -9380,7 +9386,7 @@ async function handleIntlShipQuote(body, env, origin, request, internal) {
   }
   // cacusa-square usa `service` en el recibo y devuelve `package` tal cual en el pedido: así el
   // desglose de aranceles llega al panel sin cambiar ese Worker.
-  return ok(internal ? { ...pub, service: q.dutiesCents ? `${q.service} + aranceles e impuestos prepagados` : q.service, package: { ...q.package, arancelesCents: q.dutiesCents }, pieces: q.pieces, quotedAt: q.quotedAt, cached: q.cached } : pub, origin);
+  return ok(internal ? { ...pub, service: q.dutiesCents ? `${q.service} + aranceles, impuestos y gestión` : q.service, package: { ...q.package, arancelesCents: q.dutiesCents, gestionPct: q.feePct }, pieces: q.pieces, quotedAt: q.quotedAt, cached: q.cached } : pub, origin);
 }
 // Lo que se guarda en el pedido (solo camino trusted, desde cacusa-square): lo mínimo para que
 // Robin haga la guía en Click-N-Ship. Nunca datos que no vengan del servidor.
@@ -9398,6 +9404,7 @@ function intlShipInfoForOrder(v) {
     pesoOz: num(p.weightOz, 2000),
     medidasIn: [num(p.lengthIn, 200), num(p.widthIn, 200), num(p.heightIn, 200)],
     aranceles: Math.round(num(p.arancelesCents, 100000)) / 100,
+    gestionPct: num(p.gestionPct, 20),
     piezas: Math.floor(num(v.pieces, INTL_MAX_PIECES)),
     estimado: true,
     cotizadoAt: typeof v.quotedAt === 'string' ? v.quotedAt.slice(0, 30) : undefined,
