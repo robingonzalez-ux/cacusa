@@ -2670,8 +2670,8 @@ function _intlDaysText(d) {
 function _intlNoteText(service, days) {
   const head = [service, days].filter(Boolean).join(' — ');
   return (head ? head + '. ' : '') + (__LANG === 'en'
-    ? "Estimated international shipping. The final cost may vary depending on the shipping date and the package's actual weight; if it changes, we'll contact you before shipping."
-    : 'Envío internacional estimado. El costo final puede variar según la fecha de envío y el peso real del paquete; si cambia, te contactamos antes de enviar.');
+    ? "Estimated international shipping. Shipping prices and import taxes are for reference only: USPS sets the final amounts on the day the shipment is confirmed. Your country's import taxes are not included in this total. If the amount changes, we'll contact you before shipping."
+    : 'Envío internacional estimado. El precio del envío y los impuestos de importación son referenciales: los valores finales los define USPS el día en que se confirma el envío. Los impuestos de tu país no están incluidos en este total. Si el valor cambia, te contactamos antes de enviar.');
 }
 function _coPreselectCountry() {
   const sel = document.getElementById('coPais');
