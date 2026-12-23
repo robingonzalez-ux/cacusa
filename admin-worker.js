@@ -4662,7 +4662,11 @@ function intlEmailNote(info, lang) {
     : INTL_DDP_REQUIRED.has(info.pais)
       ? (en ? 'USPS requires import duties and taxes to be prepaid for this country. They are not included: we will confirm the amount you need to pay before shipping.' : 'USPS exige pagar por adelantado los aranceles e impuestos de importación de este país. No están incluidos: te confirmamos el monto que debes pagar antes de enviar.')
       : (en ? "You will probably have to pay import duties and taxes when you receive the package, according to your country's rules." : 'Es probable que tengas que pagar aranceles e impuestos de importación al recibir el paquete, según las reglas de tu país.');
-  const fee = info.gestionPct > 0 ? (en ? ` International charges include a ${info.gestionPct}% handling fee for card payment.` : ` Los cargos internacionales incluyen ${info.gestionPct}% de gestión por pago con tarjeta.`) : '';
+  // El 4% se cobra en el envío siempre, y en los aranceles solo si USPS los cotizó.
+  const pct = info.gestionPct;
+  const fee = !(pct > 0) ? '' : ar > 0
+    ? (en ? ` Shipping and duties include a ${pct}% handling fee for card payment.` : ` El envío y los aranceles incluyen ${pct}% de gestión por pago con tarjeta.`)
+    : (en ? ` Only the shipping price includes a ${pct}% handling fee for card payment.` : ` Solo el precio del envío incluye ${pct}% de gestión por pago con tarjeta.`);
   const txt = base + ' ' + tax + fee;
   return `<tr><td colspan="2" style="padding:0 0 6px;text-align:left;font-family:Arial,Helvetica,sans-serif;font-size:11px;line-height:1.5;color:#96486F;font-style:italic;">${txt}</td></tr>`;
 }
