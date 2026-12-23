@@ -1,6 +1,6 @@
 {
   "version": "1.0",
-  "lastUpdated": "2026-12-23T11:18:40.818Z",
+  "lastUpdated": "2026-12-23T11:20:07.264Z",
   "updatedBy": "robin.gonzalez",
   "whatsapp": "+17867375336",
   "config": {
@@ -4004,7 +4004,8 @@
       ],
       "id": 1798024622758,
       "promo": null,
-      "sku": "PU021"
+      "sku": "PU021",
+      "similar": []
     },
     {
       "name": "Pulsera de ónix mate y ojo de tigre",
@@ -4032,7 +4033,8 @@
       ],
       "id": 1798024717110,
       "promo": null,
-      "sku": "PU022"
+      "sku": "PU022",
+      "similar": []
     }
   ],
   "combos": []
