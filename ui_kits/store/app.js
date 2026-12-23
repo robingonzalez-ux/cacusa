@@ -2598,7 +2598,9 @@ function _coCountryCode() {
 let _intlQ = { key: '', status: 'idle', data: null };
 function _intlPieces() { return cart.reduce((s, i) => s + (i.qty || 1), 0); }
 function _intlValueCents() { return cart.reduce((s, i) => s + Math.round((+i.price || 0) * 100) * (i.qty || 1), 0); }
-function _intlKey(cc) { return cc + '|' + _intlPieces() + '|' + _intlValueCents(); }
+// 23 dic: productos distintos = líneas de aduana (la UE cobra por línea). Misma cuenta en cacusa-square.
+function _intlLines() { return new Set(cart.map(i => (i.isCombo ? 'c' : 'p') + String(i.id))).size; }
+function _intlKey(cc) { return cc + '|' + _intlPieces() + '|' + _intlValueCents() + '|' + _intlLines(); }
 function _intlState(cc) { return cc && _intlQ.key === _intlKey(cc) ? _intlQ : { status: cc ? 'idle' : 'nocountry', data: null }; }
 function _intlEnsureQuote(cc) {
   if (!cc || !cart.length) return;
@@ -2608,7 +2610,7 @@ function _intlEnsureQuote(cc) {
   _intlQ = my;
   fetchT(ADMIN_WORKER_URL + '/pub/intl-ship-quote', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ country: cc, pieces: _intlPieces(), valueCents: _intlValueCents() })
+    body: JSON.stringify({ country: cc, pieces: _intlPieces(), valueCents: _intlValueCents(), lines: _intlLines() })
   }, 14000)
     .then(r => r.json())
     .then(d => {
