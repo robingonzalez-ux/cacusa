@@ -399,7 +399,7 @@ def replace_grid_block(html_text, inner):
 
 # ─── Acordeones de la ficha estática (= _accShipHtml/_accCareHtml/_accSizeHtml) ──
 MAT_EN = {"baño de oro 18k": "18k gold plated", "acero inoxidable": "Stainless steel", "plata 925": "925 silver",
-          "gold filled": "Gold filled", "baño de rodio": "Rhodium plated", "hilo": "Woven thread",
+          "gold filled": "Gold filled", "baño de rodio": "Rhodium plated", "hilo": "Woven thread", "piedras": "Stones",
           "plata 925 con un baño de oro de 18k": "925 silver with 18k gold plating"}
 
 

@@ -217,6 +217,7 @@ MATERIAL_EN = {
     "gold filled": "Gold filled",
     "baño de rodio": "Rhodium plating",
     "hilo": "Woven thread",
+    "piedras": "Stones",
     "plata 925": "925 silver",
     "plata 925 con un baño de oro de 18k": "925 silver with 18k gold plating",
 }

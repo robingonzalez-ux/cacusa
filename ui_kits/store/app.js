@@ -1411,7 +1411,7 @@ const _SEARCH_SYN = [
   ['regalo', 'regalos', 'gift', 'gifts'],
 ];
 const _SEARCH_STOP = new Set(['de', 'del', 'la', 'el', 'los', 'las', 'con', 'y', 'e', 'en', 'para', 'un', 'una', 'por', 'the', 'with', 'and', 'of', 'for', 'a', 'an', 'in', 'to']);
-const _SEARCH_MAT_EN = { 'hilo': 'woven thread cord string', 'baño de oro 18k': '18k gold plated', 'acero inoxidable': 'stainless steel', 'plata 925': '925 silver', 'baño de rodio': 'rhodium plated', 'plata 925 con un baño de oro de 18k': '925 silver with 18k gold plating' };
+const _SEARCH_MAT_EN = { 'hilo': 'woven thread cord string', 'piedras': 'stones gemstone beads', 'baño de oro 18k': '18k gold plated', 'acero inoxidable': 'stainless steel', 'plata 925': '925 silver', 'baño de rodio': 'rhodium plated', 'plata 925 con un baño de oro de 18k': '925 silver with 18k gold plating' };
 const _SYN_OF = (() => { const m = new Map(); _SEARCH_SYN.forEach((g, i) => g.forEach(w => m.set(w, 'g' + i))); return m; })();
 const _SYN_WORDS = [..._SYN_OF.keys()];
 // Singular aproximado ES/EN: collares→collar, corazones→corazon, aretes→arete, rings→ring.
@@ -2046,7 +2046,7 @@ function _renderModalRating(p, avg, count) {
     sec.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' });
   });
 })();
-const _MAT_EN = { 'baño de oro 18k': '18k gold plated', 'acero inoxidable': 'Stainless steel', 'plata 925': '925 silver', 'gold filled': 'Gold filled', 'baño de rodio': 'Rhodium plated', 'hilo': 'Woven thread', 'plata 925 con un baño de oro de 18k': '925 silver with 18k gold plating' };
+const _MAT_EN = { 'baño de oro 18k': '18k gold plated', 'acero inoxidable': 'Stainless steel', 'plata 925': '925 silver', 'gold filled': 'Gold filled', 'baño de rodio': 'Rhodium plated', 'hilo': 'Woven thread', 'piedras': 'Stones', 'plata 925 con un baño de oro de 18k': '925 silver with 18k gold plating' };
 function _matLabel(m) { const s = String(m || '').trim(); return __LANG === 'en' ? (_MAT_EN[s.toLowerCase()] || s) : s; }
 function _pageUrl(file) { return (__LANG === 'en' ? '/en/' : '/') + file; }
 // Textos opcionales del panel (config.texts / texts_en): pdpShipping, pdpCare, pdpSize. Si no
@@ -2148,7 +2148,7 @@ function openModal(id, _fromHistory) {
   document.getElementById('modalCat').textContent = t('cat.' + (p.cat||'').toLowerCase(), p.cat || '');
   document.getElementById('modalName').textContent = __LANG === 'en' && p.name_en ? p.name_en : p.name;
   const _mLang = __LANG === 'en';
-  const _matEN = {'Baño de oro 18k':'18k gold plated','Acero inoxidable':'Stainless steel','Plata 925':'925 silver','Gold filled':'Gold filled','Baño de Rodio':'Rhodium plated','Hilo':'Woven thread','Plata 925 con un baño de oro de 18k':'925 silver with 18k gold plating'};
+  const _matEN = {'Baño de oro 18k':'18k gold plated','Acero inoxidable':'Stainless steel','Plata 925':'925 silver','Gold filled':'Gold filled','Baño de Rodio':'Rhodium plated','Hilo':'Woven thread','Piedras':'Stones','Plata 925 con un baño de oro de 18k':'925 silver with 18k gold plating'};
   _renderModalPrice(p);
   _renderModalXmas(p);
   document.getElementById('modalDesc').textContent = (_mLang && p.description_en) ? p.description_en : (p.desc || '');
@@ -2426,7 +2426,7 @@ function updateCartUI() {
           <div class="ci-name">${esc(__LANG === 'en' && item.name_en ? item.name_en : item.name)}</div>
           ${_cartItemSoldOut(item) ? `<div class="ci-soldout" role="note" style="color:#B42318;font-size:12px;font-weight:700;margin:2px 0">${__LANG === 'en' ? 'Sold out · remove it to continue' : 'Agotado · quítalo para continuar'}</div>` : ''}
           ${item.personalization ? `<div class="ci-custom">"${esc(item.personalization)}"</div>` : ''}
-          ${item.material ? `<div class="ci-mat">${esc((()=>{const _cEN={'Baño de oro 18k':'18k gold plated','Acero inoxidable':'Stainless steel','Plata 925':'925 silver','Gold filled':'Gold filled','Baño de Rodio':'Rhodium plated','Hilo':'Woven thread','Plata 925 con un baño de oro de 18k':'925 silver with 18k gold plating'};const _m=item.material;return __LANG==='en'?(_cEN[_m]||_m):_m;})())}</div>` : ''}
+          ${item.material ? `<div class="ci-mat">${esc((()=>{const _cEN={'Baño de oro 18k':'18k gold plated','Acero inoxidable':'Stainless steel','Plata 925':'925 silver','Gold filled':'Gold filled','Baño de Rodio':'Rhodium plated','Hilo':'Woven thread','Piedras':'Stones','Plata 925 con un baño de oro de 18k':'925 silver with 18k gold plating'};const _m=item.material;return __LANG==='en'?(_cEN[_m]||_m):_m;})())}</div>` : ''}
           <div class="ci-foot">
             <span class="ci-price">$${(item.price * (item.qty || 1)).toFixed(2)}</span>
             <div class="ci-qty">
@@ -3695,7 +3695,7 @@ function _openWa(win, url) {
 }
 function buildWhatsAppUrl(opts = {}) {
   const _waEN    = __LANG === 'en';
-  const _waMat   = {'Baño de oro 18k':'18k gold plated','Acero inoxidable':'Stainless steel','Plata 925':'925 silver','Gold filled':'Gold filled','Baño de Rodio':'Rhodium plated','Hilo':'Woven thread','Plata 925 con un baño de oro de 18k':'925 silver with 18k gold plating'};
+  const _waMat   = {'Baño de oro 18k':'18k gold plated','Acero inoxidable':'Stainless steel','Plata 925':'925 silver','Gold filled':'Gold filled','Baño de Rodio':'Rhodium plated','Hilo':'Woven thread','Piedras':'Stones','Plata 925 con un baño de oro de 18k':'925 silver with 18k gold plating'};
   // opts.method: "coordinar por WhatsApp" pasa 'whatsapp' para que el mensaje cuadre con el pedido
   // guardado (precio con tarjeta, pago a coordinar) aunque la clienta haya marcado Zelle (22 oct).
   const payMethod = opts.method || (document.querySelector('.pay-method-opt.selected') || {}).dataset?.method || 'square';
