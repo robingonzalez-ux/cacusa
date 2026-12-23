@@ -543,6 +543,7 @@ export default {
       if (path.endsWith('/product/invoice'))    return await handleProductInvoice(body, env, allowOrigin);
       if (path.endsWith('/product/count'))      return await handleProductCount(body, env, allowOrigin);
       if (path.endsWith('/cost/list'))          return await handleCostList(env, allowOrigin, session);
+      if (path.endsWith('/supplier/list'))      return await handleSupplierList(env, allowOrigin);
       if (path.endsWith('/cost/set'))           return await handleCostSet(body, env, allowOrigin, session);
       if (path.endsWith('/stock/list'))       return await handleStockList(env, allowOrigin, ctx);
       if (path.endsWith('/stock/set'))        return await handleStockSet(body, env, allowOrigin, session, ctx);
@@ -2787,6 +2788,16 @@ async function costsRead(env) {
   if (!d || typeof d !== 'object' || !d.costs || typeof d.costs !== 'object') d = { costs: {} };
   return d;
 }
+// 23 dic: código del proveedor/fabricante de cada pieza (NS-PID que pide la aduana de la UE). Vive en
+// la misma llave que los costos (`codes: { id: 'texto' }`), que ya se respalda y es privada. A
+// diferencia del costo, lo ven las 2 cuentas. USPS no admite [ ] ; = y corta en 70 caracteres.
+function cleanSupplierCode(v) { return String(v == null ? '' : v).replace(/[\[\];=\x00-\x1f<>]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 70); }
+// POST /supplier/list (sesión) → { ok, codes: { id: 'código' } }
+async function handleSupplierList(env, origin) {
+  if (!env.CACUSA_KV) return err('KV no configurado en el Worker', 500, origin);
+  const d = await costsRead(env);
+  return ok({ ok: true, codes: d.codes && typeof d.codes === 'object' ? d.codes : {} }, origin);
+}
 function costsPublic(d) {
   const costs = {};
   for (const [id, v] of Object.entries(d.costs || {})) if (v && Number.isFinite(v.c)) costs[id] = { cost: v.c, currency: v.cur || 'USD' };
@@ -2817,6 +2828,10 @@ async function handleCostSet(body, env, origin, session) {
   for (const it of items) {
     const id = it && it.id != null ? String(it.id) : '';
     if (!/^[A-Za-z0-9_-]{1,50}$/.test(id)) return err('Id de producto inválido', 400, origin);
+    if (it.code !== undefined) {
+      clean.push({ id, code: cleanSupplierCode(it.code) });
+      if (it.cost === undefined) continue; // solo el código: el costo no se toca
+    }
     if (it.cost === null || it.cost === '') { clean.push({ id, del: true }); continue; }
     const c = Number(it.cost);
     if (!Number.isFinite(c) || c < 0 || c > COST_MAX) return err(`El costo debe ser un número entre 0 y ${COST_MAX}`, 400, origin);
@@ -2830,6 +2845,13 @@ async function handleCostSet(body, env, origin, session) {
   }
   const d = await costsRead(env);
   for (const x of clean) {
+    if (x.code !== undefined) {
+      if (!d.codes || typeof d.codes !== 'object') d.codes = {};
+      if (!x.code) delete d.codes[x.id];
+      else if (!d.codes[x.id] && Object.keys(d.codes).length >= COSTS_MAX_ENTRIES) return err('Se alcanzó el máximo de códigos guardados', 400, origin);
+      else d.codes[x.id] = x.code;
+      continue;
+    }
     if (x.del) { delete d.costs[x.id]; continue; }
     if (!d.costs[x.id] && Object.keys(d.costs).length >= COSTS_MAX_ENTRIES) return err('Se alcanzó el máximo de costos guardados', 400, origin);
     d.costs[x.id] = { c: x.c, cur: x.cur, at: new Date().toISOString() };
@@ -9232,8 +9254,19 @@ function intlParseDuties(opt) {
   const total = duty + tax + fee;
   return Number.isFinite(total) ? { duty, tax, fee, total } : null;
 }
+// 23 dic: la UE cobra por línea del formulario de aduana (3 EUR de arancel + 2 EUR de manejo por
+// producto distinto). Se reparte el valor y el peso en partes iguales: el IVA sale del total, así que
+// el reparto no cambia el monto y la tienda y cacusa-square solo necesitan coincidir en cuántas son.
+const INTL_MAX_LINES = 30; // tope de `items` en la API de USPS
+function intlLines(v, pieces) { const n = Math.floor(Number(v)); return n >= 1 ? Math.min(n, pieces, INTL_MAX_LINES) : 1; }
+function intlDutyItems(item, lines, valueCents) {
+  const n = Math.max(1, Math.min(lines, valueCents)), base = Math.floor(valueCents / n);
+  const weight = Math.max(0.001, Math.floor(item.weight / n * 10000) / 10000);
+  return Array.from({ length: n }, (_, i) => ({ ...item, itemId: String(i + 1), itemValue: (i === n - 1 ? valueCents - base * (n - 1) : base) / 100, weight }));
+}
 // Hasta 3 consultas: código HS y origen; lo mismo con la capital; solo con el valor.
 async function intlDutiesProbe(env, body, query, best) {
+  const lineas = intlLines(body.lines, INTL_MAX_LINES);
   const cc = query.destinationCountryCode;
   const regla = INTL_DDP_REQUIRED.has(cc) ? 'obligatorio' : INTL_DDP_OPTIONAL.has(cc) ? 'opcional' : 'no disponible';
   const value = Math.round(Number(body.value) * 100) / 100;
@@ -9256,7 +9289,7 @@ async function intlDutiesProbe(env, body, query, best) {
     let status = 0, raw = '', lista = [];
     try {
       await uspsWithTokens(env, false, async (token) => {
-        const r = await fetch(`${uspsBaseUrl()}${INTL_TOTAL_RATES_PATH}`, { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify({ ...base, ...extra, items: [it] }) });
+        const r = await fetch(`${uspsBaseUrl()}${INTL_TOTAL_RATES_PATH}`, { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify({ ...base, ...extra, items: intlDutyItems(it, lineas, Math.round(value * 100)) }) });
         status = r.status; raw = await r.text();
       }, 'intl-impuestos');
       if (status >= 200 && status < 300) {
@@ -9270,7 +9303,7 @@ async function intlDutiesProbe(env, body, query, best) {
     intentos.push({ como, status, impuestos: !!lista.length, respuesta: lista.length ? '' : raw.slice(0, 1500) });
     if (lista.length) {
       const x = lista[0];
-      return { regla, como, servicio: x.mailClass, envio: usd(x.envio), aranceles: usd(x.duty), iva: usd(x.tax), gestion: usd(x.fee), impuestos: usd(x.total), total: usd(x.envio + x.total), intentos };
+      return { regla, como, lineas, servicio: x.mailClass, envio: usd(x.envio), aranceles: usd(x.duty), iva: usd(x.tax), gestion: usd(x.fee), impuestos: usd(x.total), total: usd(x.envio + x.total), intentos };
     }
   }
   return { regla, error: 'USPS no devolvió impuestos', intentos };
@@ -9318,9 +9351,9 @@ const INTL_DUTY_HS = '711719'; // bisutería de metal común (también chapada)
 // de la tarjeta (mismo % que el recargo de productos). La caché guarda siempre el monto puro de USPS.
 const INTL_FEE_PCT = 4;
 function intlWithFee(cents) { return Math.round(cents * (100 + INTL_FEE_PCT) / 100); }
-async function intlFetchDuties(env, cc, pkg, mailClass, valueCents) {
+async function intlFetchDuties(env, cc, pkg, mailClass, valueCents, lines) {
   if (!INTL_DDP_REQUIRED.has(cc) || !(valueCents > 0)) return 0;
-  const key = `intlduty:v2:${cc}:${pkg.weightOz}:${pkg.lengthIn}x${pkg.widthIn}x${pkg.heightIn}:${mailClass}:${valueCents}`;
+  const key = `intlduty:v3:${lines}:${cc}:${pkg.weightOz}:${pkg.lengthIn}x${pkg.widthIn}x${pkg.heightIn}:${mailClass}:${valueCents}`;
   try {
     const raw = env.CACUSA_KV ? await env.CACUSA_KV.get(key) : null;
     if (raw !== null && /^\d+$/.test(raw)) return Number(raw);
@@ -9341,7 +9374,7 @@ async function intlFetchDuties(env, cc, pkg, mailClass, valueCents) {
             body: JSON.stringify({
               originZIPCode: fromZip, destinationCountryCode: cc, weight, ...extra,
               length: pkg.lengthIn, width: pkg.widthIn, height: pkg.heightIn, mailClass, priceType: 'COMMERCIAL', mailingDate: intlTodayEt(),
-              requestDutiesTaxesFees: true, itemValue: value, items: [it],
+              requestDutiesTaxesFees: true, itemValue: value, items: intlDutyItems(it, lines, valueCents),
             }),
           });
           if (!r.ok) throw uspsError(`USPS impuestos (${r.status}): ${(await r.text()).slice(0, 300)}`, r.status);
@@ -9350,8 +9383,8 @@ async function intlFetchDuties(env, cc, pkg, mailClass, valueCents) {
         const totals = (d && Array.isArray(d.rateOptions) ? d.rateOptions : [])
           .filter(o => intlParseRateList({ rateOptions: [o] }).some(x => x.mailClass === mailClass))
           .map(intlParseDuties).filter(x => x && x.total > 0).map(x => x.total);
-        // Tope de cordura: más que el valor de las piezas + $60 no se cobra solo.
-        if (totals.length && Math.min(...totals) <= valueCents + 6000) { cents = Math.min(...totals); break; }
+        // Tope de cordura: más que el valor de las piezas + $60 (+ $10 por línea extra) no se cobra solo.
+        if (totals.length && Math.min(...totals) <= valueCents + 6000 + (lines - 1) * 1000) { cents = Math.min(...totals); break; }
       } catch (e) {
         console.error('intl impuestos:', String((e && e.message) || e).slice(0, 300));
         if (!(e && e.status === 400)) break; // caída o demora: no insistir, la clienta está esperando
@@ -9362,7 +9395,7 @@ async function intlFetchDuties(env, cc, pkg, mailClass, valueCents) {
   } catch (e) { console.error('intl impuestos:', String((e && e.message) || e).slice(0, 300)); return 0; }
 }
 // Cotización completa. Devuelve { ok:true, ... } o { ok:false, code } (nunca lanza).
-async function intlShipQuote(env, { country, pieces, valueCents }) {
+async function intlShipQuote(env, { country, pieces, valueCents, lines }) {
   const cc = String(country || '').toUpperCase();
   if (!intlCountryOk(cc)) return { ok: false, code: 'COUNTRY' };
   const n = Number(pieces), v = Number(valueCents);
@@ -9378,13 +9411,13 @@ async function intlShipQuote(env, { country, pieces, valueCents }) {
   if (!best) return { ok: false, code: 'NO_SERVICE' };
   // `cents` = lo que se cobra (envío + aranceles prepagados); `dutiesCents` = la parte de aranceles.
   const shipCents = intlWithFee(best.cents);
-  const dutiesCents = intlWithFee(await intlFetchDuties(env, cc, pkg, best.mailClass, v));
+  const dutiesCents = intlWithFee(await intlFetchDuties(env, cc, pkg, best.mailClass, v, intlLines(lines, n)));
   const cents = shipCents + dutiesCents;
   return {
     ok: true, estimated: true, country: cc,
     mailClass: best.mailClass, service: INTL_SERVICE_NAMES[best.mailClass],
     cents, amount: +(cents / 100).toFixed(2), dutiesCents, feePct: INTL_FEE_PCT,
-    package: pkg, pieces: n, firstClassAllowed: pkg.weightOz <= INTL_FC_MAX_WEIGHT_OZ && v <= INTL_FC_MAX_VALUE_CENTS,
+    package: pkg, pieces: n, lines: intlLines(lines, n), firstClassAllowed: pkg.weightOz <= INTL_FC_MAX_WEIGHT_OZ && v <= INTL_FC_MAX_VALUE_CENTS,
     productDefinition: best.productDefinition || '', quotedAt: got.at || null, cached: !!got.cached,
   };
 }
@@ -9392,7 +9425,7 @@ async function handleIntlShipQuote(body, env, origin, request, internal) {
   if (!internal && !(await rateLimit(env, 'intlquote', clientIp(request), INTL_PUBLIC_RL.max, INTL_PUBLIC_RL.windowSec))) {
     return jsonResp({ ok: false, code: 'RATE' }, 429, origin);
   }
-  const q = await intlShipQuote(env, { country: body && body.country, pieces: body && body.pieces, valueCents: body && body.valueCents });
+  const q = await intlShipQuote(env, { country: body && body.country, pieces: body && body.pieces, valueCents: body && body.valueCents, lines: body && body.lines });
   if (!q.ok) return ok({ ok: false, code: q.code }, origin);
   // A la tienda solo lo que muestra; cacusa-square recibe además el paquete (va al pedido).
   const pub = { ok: true, estimated: true, country: q.country, mailClass: q.mailClass, service: q.service, cents: q.cents, amount: q.amount, dutiesCents: q.dutiesCents, feePct: q.feePct, productDefinition: q.productDefinition };
@@ -9404,7 +9437,7 @@ async function handleIntlShipQuote(body, env, origin, request, internal) {
   }
   // cacusa-square usa `service` en el recibo y devuelve `package` tal cual en el pedido: así el
   // desglose de aranceles llega al panel sin cambiar ese Worker.
-  return ok(internal ? { ...pub, service: q.dutiesCents ? `${q.service} + aranceles, impuestos y gestión` : q.service, package: { ...q.package, arancelesCents: q.dutiesCents, gestionPct: q.feePct }, pieces: q.pieces, quotedAt: q.quotedAt, cached: q.cached } : pub, origin);
+  return ok(internal ? { ...pub, service: q.dutiesCents ? `${q.service} + aranceles, impuestos y gestión` : q.service, package: { ...q.package, arancelesCents: q.dutiesCents, gestionPct: q.feePct, lineas: q.lines }, pieces: q.pieces, quotedAt: q.quotedAt, cached: q.cached } : pub, origin);
 }
 // Lo que se guarda en el pedido (solo camino trusted, desde cacusa-square): lo mínimo para que
 // Robin haga la guía en Click-N-Ship. Nunca datos que no vengan del servidor.
@@ -9424,6 +9457,7 @@ function intlShipInfoForOrder(v) {
     aranceles: Math.round(num(p.arancelesCents, 100000)) / 100,
     gestionPct: num(p.gestionPct, 20),
     piezas: Math.floor(num(v.pieces, INTL_MAX_PIECES)),
+    lineas: Math.floor(num(p.lineas, INTL_MAX_LINES)),
     estimado: true,
     cotizadoAt: typeof v.quotedAt === 'string' ? v.quotedAt.slice(0, 30) : undefined,
   };

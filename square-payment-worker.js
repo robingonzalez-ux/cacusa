@@ -940,13 +940,13 @@ function isIntlCountry(cc) { return /^[A-Z]{2}$/.test(String(cc || '')) && !INTL
 const INTL_SHIP_UNAVAILABLE_MSG = 'No pudimos calcular el envío internacional ahora. Coordina tu pedido por WhatsApp.';
 // Precio de USPS para (país, piezas, valor): lo calcula cacusa-admin (tiene las credenciales y la
 // caché de KV). null si no hay precio (USPS caído, país/paquete no admitido, sin binding…).
-async function fetchIntlShipping(env, country, pieces, valueCents) {
+async function fetchIntlShipping(env, country, pieces, valueCents, lines) {
   if (!env.ORDER_INGEST_KEY) return null;
   try {
     const r = await adminFetch(env, '/internal/intl-ship-quote', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-Order-Ingest-Key': env.ORDER_INGEST_KEY },
-      body: JSON.stringify({ country, pieces, valueCents }),
+      body: JSON.stringify({ country, pieces, valueCents, lines }),
     });
     if (!r.ok) { console.error('intl-ship-quote respondió', r.status); return null; }
     const d = await r.json().catch(() => null);
@@ -1074,7 +1074,10 @@ async function priceCart(body, env) {
   // Carrito todo "No cobrar envío": $0, sin cotizar (como en el resto de países).
   let intlShip = null;
   if (isIntl && !allNoShip) {
-    intlShip = await fetchIntlShipping(env, customer.country, validatedItems.length, itemsCents);
+    // 23 dic: productos distintos = líneas de aduana (la UE cobra por línea). Misma cuenta que
+    // _intlLines() de la tienda; dos unidades o dos textos del mismo producto son una línea.
+    const intlLines = new Set(validatedItems.map(i => (i.isCombo ? 'c' : 'p') + String(i.id))).size;
+    intlShip = await fetchIntlShipping(env, customer.country, validatedItems.length, itemsCents, intlLines);
     if (!intlShip) return { error: INTL_SHIP_UNAVAILABLE_MSG, status: 503, code: 'INTL_SHIP_UNAVAILABLE' };
     serverShipping = intlShip.cents / 100;
     // Si la tienda mandó el envío que mostró, y el de ahora es otro, no se cobra: vuelve a mostrar.
