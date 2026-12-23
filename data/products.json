@@ -1,6 +1,6 @@
 {
   "version": "1.0",
-  "lastUpdated": "2026-12-23T12:07:55.914Z",
+  "lastUpdated": "2026-12-23T12:09:30.993Z",
   "updatedBy": "robin.gonzalez",
   "whatsapp": "+17867375336",
   "config": {
@@ -528,7 +528,8 @@
         "1798026872790",
         "1798027408187",
         "1798027570494",
-        "1798027670812"
+        "1798027670812",
+        "1798027762099"
       ]
     },
     "campaign": {
@@ -551,7 +552,7 @@
     },
     "skuSeq": {
       "AN": 33,
-      "PU": 33,
+      "PU": 34,
       "HO": 2,
       "CA": 24,
       "EC": 1,
@@ -4469,6 +4470,35 @@
       "id": 1798027670812,
       "promo": null,
       "sku": "PU033"
+    },
+    {
+      "name": "Pulsera de cuerda negra con dije yin yang",
+      "name_en": "Black Cord Bracelet with Yin Yang Charm",
+      "category": "Pulseras",
+      "price": 25,
+      "oldPrice": null,
+      "img": "collar",
+      "color": "rose",
+      "tag": null,
+      "description": "Pulsera ajustable tejida en cuerda negra, con un dije plateado en forma de yin yang esmaltado en blanco y negro. Es una pieza de equilibrio y armonía para llevar todos los días, sola o combinada con tus otras pulseras. Un detalle ideal para regalar a quien busca paz y balance.",
+      "description_en": "Adjustable black cord bracelet with a silver yin yang charm enameled in black and white. It is a piece of balance and harmony, ideal to wear every day, alone or stacked with your other bracelets. A thoughtful gift for someone who seeks peace and balance.",
+      "personalized": false,
+      "available": true,
+      "imageUrl": "https://cacusabytaitus.com/ui_kits/store/images/1798027700405_img_2831_png.webp",
+      "focalX": 50,
+      "focalY": 50,
+      "zoom": 1,
+      "material": "Hilo",
+      "images": [
+        "https://cacusabytaitus.com/ui_kits/store/images/1798027713141_img_2830_png.webp"
+      ],
+      "extraCategories": [
+        "Hombres",
+        "Parejas"
+      ],
+      "id": 1798027762099,
+      "promo": null,
+      "sku": "PU034"
     }
   ],
   "combos": []
