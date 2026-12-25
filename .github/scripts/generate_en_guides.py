@@ -72,6 +72,9 @@ GUIDES = [
     "significado-piedras.html",
     "como-combinar-joyas.html",
     "regalos-hombre-y-joyeria-religiosa.html",
+    "significado-medalla-san-benito.html",
+    "bano-de-oro-gold-filled-o-acero.html",
+    "regalos-bautizo-comunion-quince.html",
     "envios.html",
     "devoluciones.html",
 ]
@@ -92,6 +95,9 @@ META_DESC_EN = {
     "significado-piedras.html": "Birthstone meanings by month — the history, color and traditional meaning of each birthstone, from January to December.",
     "como-combinar-joyas.html": "How to combine your jewelry — mixing metals, stacking rings and layering necklaces without overdoing it. A practical styling guide.",
     "regalos-hombre-y-joyeria-religiosa.html": "CACUSA by Taitus guide — jewelry gifts for him and religious pieces: crosses, Saint Benedict medals and guardian angels, with personalization options.",
+    "significado-medalla-san-benito.html": "Saint Benedict medal meaning: what its letters say (C S P B, C S S M L, N D S M D), how it is worn, and what a red string bracelet with Saint Benedict represents.",
+    "bano-de-oro-gold-filled-o-acero.html": "Does gold plating turn black? Can gold filled get wet? The differences between 18k gold plated, gold filled, stainless steel and 925 silver, and which to choose.",
+    "regalos-bautizo-comunion-quince.html": "Which jewelry to give for a baptism, first communion, confirmation or quinceañera: crosses, guardian angels and Saint Benedict, with budget and shipping times.",
     "envios.html": "CACUSA by Taitus shipping policy — delivery times, costs, the free-shipping threshold and coverage in Ecuador and the United States.",
     "devoluciones.html": "CACUSA by Taitus return policy — how we handle manufacturing defects within 48 hours for our handcrafted, made-to-order jewelry.",
 }

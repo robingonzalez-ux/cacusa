@@ -230,7 +230,8 @@ def inject(html_text, nav_block, css_block):
 
 
 GUIDES = ["guias.html", "guia-tallas.html", "guia-regalos.html", "cuidados.html", "significado-piedras.html",
-          "como-combinar-joyas.html", "regalos-hombre-y-joyeria-religiosa.html", "envios.html", "devoluciones.html"]
+          "como-combinar-joyas.html", "regalos-hombre-y-joyeria-religiosa.html",
+          "significado-medalla-san-benito.html", "bano-de-oro-gold-filled-o-acero.html", "regalos-bautizo-comunion-quince.html", "envios.html", "devoluciones.html"]
 
 
 def targets():

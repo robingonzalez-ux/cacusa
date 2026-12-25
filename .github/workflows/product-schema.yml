@@ -107,6 +107,11 @@ jobs:
       - name: Generar JSON-LD estático
         run: python3 .github/scripts/generate_product_schema.py
 
+      # 25 dic: catálogo para Google Merchant Center, Meta, Microsoft y ChatGPT. Lee el JSON-LD del paso
+      # anterior: mismo precio y stock que la página.
+      - name: Generar feeds de productos
+        run: python3 .github/scripts/generate_feeds.py
+
       - name: Generar URLs de producto en el sitemap
         run: python3 .github/scripts/generate_sitemap_products.py
 
@@ -141,7 +146,10 @@ jobs:
                   guias.html guia-tallas.html guia-regalos.html cuidados.html significado-piedras.html \
                   como-combinar-joyas.html regalos-hombre-y-joyeria-religiosa.html envios.html devoluciones.html \
                   en/guias.html en/guia-tallas.html en/guia-regalos.html en/cuidados.html en/significado-piedras.html \
-                  en/como-combinar-joyas.html en/regalos-hombre-y-joyeria-religiosa.html en/envios.html en/devoluciones.html
+                  en/como-combinar-joyas.html en/regalos-hombre-y-joyeria-religiosa.html en/envios.html en/devoluciones.html \
+                  significado-medalla-san-benito.html bano-de-oro-gold-filled-o-acero.html regalos-bautizo-comunion-quince.html \
+                  en/significado-medalla-san-benito.html en/bano-de-oro-gold-filled-o-acero.html en/regalos-bautizo-comunion-quince.html \
+                  feeds
           if git diff --cached --quiet; then
             echo "Sin cambios."
             exit 0

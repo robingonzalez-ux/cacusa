@@ -178,7 +178,10 @@ recargo con tarjeta desde el panel) y regenera automáticamente:
 5. Páginas físicas por producto/categoría, ES+EN (`generate_product_pages.py`,
    corre último — depende de 1 y 2 ya regenerados en la misma corrida, y
    borra solo las carpetas de productos eliminados del catálogo)
-6. Aviso a Bing vía IndexNow con todas las URLs del sitemap
+6. Catálogo para Google Merchant Center, Meta, Microsoft y ChatGPT (`generate_feeds.py` →
+   `feeds/google-en.xml`, `google-es.xml`, `chatgpt.csv`): sale del JSON-LD del paso 1, así
+   precio y stock son los de la página; usa las fotos `-tt.jpg` (piden JPEG/PNG)
+7. Aviso a Bing vía IndexNow con todas las URLs del sitemap
    (`indexnow_ping.py`) — solo si hubo cambios. `indexnow.yml` hace lo
    mismo al editar `sitemap.xml` a mano o con el botón manual.
 
@@ -194,7 +197,7 @@ correr el pipeline a mano para publicar**: fuera de GitHub Actions no se
 leen reseñas ni recargos, y las páginas saldrían sin ellos; dejar que el
 workflow regenere.
 
-`.github/workflows/en-guides.yml` genera `en/<guía>.html` (las 9 guías)
+`.github/workflows/en-guides.yml` genera `en/<guía>.html` (las 12 guías)
 desde el archivo en español con `generate_en_guides.py` — ver "Patrón de
 idiomas".
 
@@ -232,7 +235,7 @@ Dos patrones conviven en el sitio:
   aplicando el diccionario EN de la propia página — nunca editar esos
   `en/` a mano; se editan el archivo en español y su diccionario, y el
   workflow `en-guides.yml` regenera. Una guía nueva hay que agregarla a
-  la lista del script, del workflow y del sitemap.
+  la lista del script, de `site_nav.py`, de los 2 workflows, del sitemap, de `guias.html` y de `llms.txt`.
 
 ## Convenciones de marca ya establecidas
 
