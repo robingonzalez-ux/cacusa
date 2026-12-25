@@ -4486,11 +4486,11 @@ function _priceValidFrom(p) {
   if (Number.isFinite(id) && id >= 1.5e12 && id <= Date.now()) return new Date(id).toISOString().slice(0, 10);
   return '2026-01-01';
 }
-function _seoShippingDetails(free) {
+function _seoShippingDetails(free, personalized) {
   const s = SHIPPING_CFG || {};
   // Wave 3: una pieza que sola llega al umbral de envío gratis se publica con envío 0 (igual que CI)
   const rate = { '@type': 'MonetaryAmount', value: free ? '0.00' : Number(s.cost != null ? s.cost : 10).toFixed(2), currency: 'USD' };
-  const handling = { '@type': 'QuantitativeValue', minValue: Number(s.handlingDaysMin || 5), maxValue: Number(s.handlingDaysMax || 10), unitCode: 'DAY' };
+  const handling = { '@type': 'QuantitativeValue', minValue: personalized ? Number(s.handlingDaysMin || 5) : 1, maxValue: personalized ? Number(s.handlingDaysMax || 10) : 3, unitCode: 'DAY' }; // en stock: 1–3 días (envios.html)
   const dest = (country, minV, maxV) => ({
     '@type': 'OfferShippingDetails', shippingRate: rate,
     shippingDestination: { '@type': 'DefinedRegion', addressCountry: country },
@@ -4534,7 +4534,7 @@ function _injectProductSchema(p) {
       { '@type': 'ListItem', position: p.cat ? 4 : 3, name, item: url }
     ]},
     { '@type': 'Product', name, description: desc || name,
-      ...(imgs.length ? { image: imgs } : {}),
+      ...(imgs.length ? { image: [...new Set([p.imageUrl, ...imgs].filter(Boolean))] } : {}), // principal primero, como product_images() de CI
       ...(p.material ? { material: p.material } : {}),
       sku: String(p.id),
       brand: { '@type': 'Brand', name: 'CACUSA by Taitus' },
@@ -4542,7 +4542,7 @@ function _injectProductSchema(p) {
         validFrom: _priceValidFrom(p), priceValidUntil: (new Date().getFullYear() + 1) + '-12-31', itemCondition: 'https://schema.org/NewCondition',
         availability: p.available === false ? 'https://schema.org/OutOfStock' : 'https://schema.org/InStock',
         url, seller: { '@type': 'Organization', '@id': _SEO_ORG, name: 'CACUSA by Taitus' },
-        shippingDetails: _seoShippingDetails(+p.price >= SHIPPING.freeThreshold || p.noShipping === true), hasMerchantReturnPolicy: _RETURN_POLICY_LD }
+        shippingDetails: _seoShippingDetails(+p.price >= SHIPPING.freeThreshold || p.noShipping === true, p.personalized === true), hasMerchantReturnPolicy: _RETURN_POLICY_LD }
     }
   ]};
   let el = document.getElementById('ld-product');

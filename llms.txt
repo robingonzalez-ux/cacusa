@@ -1,7 +1,7 @@
 # CACUSA by Taitus
 
-> CACUSA by Taitus es una marca de joyería artesanal especializada en bisutería personalizada hecha a mano. Enviamos a Ecuador y Estados Unidos.
-> CACUSA by Taitus is a handcrafted jewelry brand specializing in personalized pieces. We ship to Ecuador and the United States.
+> CACUSA by Taitus es una marca de joyería artesanal especializada en bisutería personalizada hecha a mano. Enviamos a Ecuador, Estados Unidos y otros países.
+> CACUSA by Taitus is a handcrafted jewelry brand specializing in personalized pieces. We ship to Ecuador, the United States and other countries.
 
 ## Sobre la marca / About the brand
 
@@ -40,6 +40,7 @@ From $20 to approximately $125 USD depending on the piece and material.
 
 - Ecuador: envío a domicilio en todo el país / nationwide delivery
 - Estados Unidos / United States: envío a todos los estados / all states
+- Otros países: enviamos desde Florida con USPS; el costo se calcula al comprar y puede haber aranceles / Other countries: shipped from Florida with USPS; cost is calculated at checkout and duties may apply
 <!--LLMS:SHIPPING_FREE-->
 - Envío gratis en compras desde $90 USD; por debajo de ese monto el envío
   cuesta $10 USD / Free shipping on orders from $90 USD; below that,
@@ -57,8 +58,8 @@ From $20 to approximately $125 USD depending on the piece and material.
 
 ## Tiempos de elaboración / Production times
 
-Los pedidos personalizados tardan 5 a 10 días hábiles en elaborarse, más tiempo de envío.
-Personalized orders take 5 to 10 business days to make, plus shipping time.
+Las piezas en stock se despachan en 1 a 3 días hábiles. Los pedidos personalizados tardan 5 a 10 días hábiles en elaborarse, más tiempo de envío.
+In-stock pieces ship in 1 to 3 business days. Personalized orders take 5 to 10 business days to make, plus shipping time.
 
 ## Cacusa Lovers (suscripción / subscription)
 
@@ -104,6 +105,9 @@ en Estados Unidos:
 - Significado de las piedras de nacimiento por mes / Birthstone meanings by month: https://cacusabytaitus.com/significado-piedras.html
 - Cómo combinar y apilar joyas / How to combine and stack jewelry: https://cacusabytaitus.com/como-combinar-joyas.html
 - Regalos para él y joyería religiosa (cruces, San Benito, ángel de la guarda) / Gifts for him and religious jewelry (crosses, Saint Benedict medals, guardian angels): https://cacusabytaitus.com/regalos-hombre-y-joyeria-religiosa.html
+- Significado de la medalla de San Benito y sus letras / Saint Benedict medal meaning and letters: https://cacusabytaitus.com/significado-medalla-san-benito.html — English: https://cacusabytaitus.com/en/significado-medalla-san-benito.html
+- Baño de oro, gold filled, acero o plata: diferencias / Gold plated vs gold filled vs stainless steel vs silver: https://cacusabytaitus.com/bano-de-oro-gold-filled-o-acero.html — English: https://cacusabytaitus.com/en/bano-de-oro-gold-filled-o-acero.html
+- Regalos de bautizo, comunión y quinceañera / Baptism, first communion and quinceañera gifts: https://cacusabytaitus.com/regalos-bautizo-comunion-quince.html — English: https://cacusabytaitus.com/en/regalos-bautizo-comunion-quince.html
 
 ## Políticas / Policies
 
@@ -118,20 +122,27 @@ Full policy: https://cacusabytaitus.com/devoluciones.html
 
 - Envíos — tiempos y costos detallados / Shipping — detailed times and costs: https://cacusabytaitus.com/envios.html
 
-(Estas 2 páginas, junto con las guías de arriba, tienen selector de idioma
-ES/EN en el cliente — una sola URL, no `/en/` separado. / These 2 pages,
-along with the guides above, have a client-side ES/EN language switcher —
-one URL, no separate `/en/` version.)
+(Todas las guías y políticas tienen versión en inglés en la misma dirección con `/en/` delante. / All guides and policies have an English version at the same address with `/en/` in front.)
 
 ## Categorías / Categories
 
-Cada categoría tiene su propia URL filtrable: https://cacusabytaitus.com/ui_kits/store/?cat=NOMBRE
-(inglés: https://cacusabytaitus.com/en/ui_kits/store/?cat=NOMBRE). Categorías disponibles:
-Cadenas, Aretes, Anillos, Hombres, Pulseras, Ear cuff, Parejas, Juegos, Hand chain.
+- Cadenas / Chains: https://cacusabytaitus.com/ui_kits/store/categoria/cadenas/ — English: https://cacusabytaitus.com/en/ui_kits/store/categoria/cadenas/
+- Aretes / Earrings: https://cacusabytaitus.com/ui_kits/store/categoria/aretes/ — English: https://cacusabytaitus.com/en/ui_kits/store/categoria/aretes/
+- Anillos / Rings: https://cacusabytaitus.com/ui_kits/store/categoria/anillos/ — English: https://cacusabytaitus.com/en/ui_kits/store/categoria/anillos/
+- Hombres / Men: https://cacusabytaitus.com/ui_kits/store/categoria/hombres/ — English: https://cacusabytaitus.com/en/ui_kits/store/categoria/hombres/
+- Pulseras / Bracelets: https://cacusabytaitus.com/ui_kits/store/categoria/pulseras/ — English: https://cacusabytaitus.com/en/ui_kits/store/categoria/pulseras/
+- Ear cuff / Ear cuffs: https://cacusabytaitus.com/ui_kits/store/categoria/ear-cuff/ — English: https://cacusabytaitus.com/en/ui_kits/store/categoria/ear-cuff/
+- Parejas / Couples: https://cacusabytaitus.com/ui_kits/store/categoria/parejas/ — English: https://cacusabytaitus.com/en/ui_kits/store/categoria/parejas/
+- Juegos / Sets: https://cacusabytaitus.com/ui_kits/store/categoria/juegos/ — English: https://cacusabytaitus.com/en/ui_kits/store/categoria/juegos/
+- Hand chain / Hand chains: https://cacusabytaitus.com/ui_kits/store/categoria/hand-chain/ — English: https://cacusabytaitus.com/en/ui_kits/store/categoria/hand-chain/
 
-Each category has its own filterable URL: https://cacusabytaitus.com/en/ui_kits/store/?cat=NAME
-(Spanish: https://cacusabytaitus.com/ui_kits/store/?cat=NAME). Available categories:
-Chains, Earrings, Rings, Men, Bracelets, Ear cuff, Couples, Sets, Hand chain.
+## Catálogo completo / Full product catalog
+
+Todos los productos con precio, disponibilidad, material y foto, actualizados automáticamente.
+Every product with price, availability, material and photo, updated automatically.
+- English (CSV): https://cacusabytaitus.com/feeds/chatgpt.csv
+- English (XML): https://cacusabytaitus.com/feeds/google-en.xml
+- Español (XML): https://cacusabytaitus.com/feeds/google-es.xml
 
 ## Descuentos y promociones / Discounts and promotions
 
@@ -174,14 +185,14 @@ Chains, Earrings, Rings, Men, Bracelets, Ear cuff, Couples, Sets, Hand chain.
 
 ## Preguntas frecuentes / FAQ
 
-**¿Hacen joyería personalizada?** Sí, casi toda la colección se puede personalizar con nombres, iniciales o fechas.
-**Do you make personalized jewelry?** Yes, almost all pieces can be personalized with names, initials, or dates.
+**¿Hacen joyería personalizada?** Sí, muchas piezas se pueden personalizar con nombres, iniciales o fechas; se confirma por WhatsApp.
+**Do you make personalized jewelry?** Yes, many pieces can be personalized with names, initials, or dates; we confirm on WhatsApp.
 
-**¿Envían a USA?** Sí, enviamos a todos los estados de Estados Unidos.
-**Do you ship to the USA?** Yes, we ship to all US states.
+**¿Envían a USA?** Sí, enviamos a todos los estados de Estados Unidos, y también a Ecuador y otros países.
+**Do you ship to the USA?** Yes, we ship to all US states, and also to Ecuador and other countries.
 
-**¿Los materiales son hipoalergénicos?** Sí, trabajamos con <!--LLMS:MATERIALS_FAQ_ES-->plata 925, baño de oro 18k, gold filled 18k, baño de rodio y acero inoxidable<!--/LLMS:MATERIALS_FAQ_ES-->, todos hipoalergénicos.
-**Are the materials hypoallergenic?** Yes, we use <!--LLMS:MATERIALS_FAQ_EN-->925 silver, 18k gold plating, 18k gold filled, rhodium plating, and stainless steel<!--/LLMS:MATERIALS_FAQ_EN--> — all hypoallergenic.
+**¿Los materiales son hipoalergénicos?** El acero inoxidable y la plata 925 suelen ser buena opción para piel sensible; con alergia al níquel, consultar antes de comprar. Trabajamos con <!--LLMS:MATERIALS_FAQ_ES-->plata 925, baño de oro 18k, gold filled 18k, baño de rodio y acero inoxidable<!--/LLMS:MATERIALS_FAQ_ES-->.
+**Are the materials hypoallergenic?** Stainless steel and 925 silver are usually a good option for sensitive skin; with a nickel allergy, ask before buying. We use <!--LLMS:MATERIALS_FAQ_EN-->925 silver, 18k gold plating, 18k gold filled, rhodium plating, and stainless steel<!--/LLMS:MATERIALS_FAQ_EN-->.
 
 **¿Cuánto cuesta?** Los precios van de <!--LLMS:PRICE_FAQ_ES-->$20 a $125<!--/LLMS:PRICE_FAQ_ES--> USD aproximadamente.
 **How much does it cost?** Prices range from approximately <!--LLMS:PRICE_FAQ_EN-->$20 to $125<!--/LLMS:PRICE_FAQ_EN--> USD.

@@ -62,7 +62,7 @@ CATEGORY_INTRO_ES = {
     ),
     "hombres": (
         "Joyería para hombre en acero inoxidable y baño de oro 18k: piezas sobrias y resistentes "
-        "para el uso diario, que no se oscurecen con el agua ni con el sudor. Son una buena idea "
+        "para el uso diario. El acero resiste bien el agua y el sudor. Son una buena idea "
         "de regalo para papá, pareja o amigo, y se pueden personalizar con iniciales o una fecha "
         "importante; escríbenos por WhatsApp y te cotizamos. Enviamos a Ecuador y a todo Estados "
         "Unidos, con envío gratis en compras desde $90."
@@ -128,7 +128,7 @@ CATEGORY_INTRO_EN = {
     ),
     "hombres": (
         "Men's jewelry in stainless steel and 18k gold plating: understated, durable pieces for "
-        "everyday wear that won't tarnish with water or sweat. A great gift for a dad, partner or "
+        "everyday wear. Stainless steel handles water and sweat well. A great gift for a dad, partner or "
         "friend, and they can be personalized with initials or a meaningful date; message us on "
         "WhatsApp for a quote. We ship to Ecuador and across the United States, with free "
         "shipping on orders over $90."

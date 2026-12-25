@@ -53,7 +53,10 @@ TARGETS = [
 FREE_SHIPPING_THRESHOLD = [90.0]  # lo actualiza build_shipping_details() con config.shipping.freeThreshold
 
 
-def build_shipping_details(shipping_cfg, free=False):
+STOCK_HANDLING_DAYS = (1, 3)  # piezas en stock: envios.html y la ficha ("sale en 1 a 3 días hábiles")
+
+
+def build_shipping_details(shipping_cfg, free=False, personalized=False):
     """free=True: la misma política con shippingRate 0 (wave 3: una pieza que sola ya supera el
     umbral de envío gratis — config.shipping.freeThreshold — se envía gratis)."""
     try:
@@ -64,8 +67,10 @@ def build_shipping_details(shipping_cfg, free=False):
     rate = {"@type": "MonetaryAmount", "value": f"{cost:.2f}", "currency": "USD"}
     handling = {
         "@type": "QuantitativeValue",
-        "minValue": int(shipping_cfg.get("handlingDaysMin", 5)),
-        "maxValue": int(shipping_cfg.get("handlingDaysMax", 10)),
+        # 25 dic: los 5–10 días son solo de las piezas personalizadas; antes se publicaban para todas y
+        # Google/IA creían que una pieza en stock tardaba el triple. Espejo de _seoShippingDetails (app.js).
+        "minValue": int(shipping_cfg.get("handlingDaysMin", 5)) if personalized else STOCK_HANDLING_DAYS[0],
+        "maxValue": int(shipping_cfg.get("handlingDaysMax", 10)) if personalized else STOCK_HANDLING_DAYS[1],
         "unitCode": "DAY",
     }
     return [
@@ -347,12 +352,14 @@ def product_param(p, lang):
 
 
 def product_images(p):
+    """Todas las fotos para buscadores: la principal (imageUrl, la de la tarjeta) primero y después la
+    galería, sin repetir. Antes, con galería, la principal quedaba afuera (56 productos)."""
     images = p.get("images")
-    if isinstance(images, list) and images:
-        return images
-    if p.get("imageUrl"):
-        return [p["imageUrl"]]
-    return []
+    out = []
+    for u in [p.get("imageUrl"), *(images if isinstance(images, list) else [])]:
+        if isinstance(u, str) and u and u not in out:
+            out.append(u)
+    return out
 
 
 def product_page_url(p, lang, store_path):
@@ -401,8 +408,8 @@ def build_product_entry(p, lang, store_path, shipping_details, reviews_by_produc
     # igual que una pieza que sola supera el umbral (espejo de _seoShippingDetails en app.js).
     if p.get("noShipping") is True and shipping_cfg is not None:
         free = True
-    if free:
-        shipping_details = build_shipping_details(shipping_cfg, free=True)
+    if shipping_cfg is not None:
+        shipping_details = build_shipping_details(shipping_cfg, free=free, personalized=p.get("personalized") is True)
     entry = {
         "@type": "Product",
         "name": name or "",
