@@ -395,6 +395,49 @@ def in_category(p, cat):
     return bool(cat) and cat in product_categories(p)
 
 
+# Material viene en español desde el panel; en las páginas /en/ se traduce con este
+# mapa (clave en minúsculas). Un material que no esté acá se muestra tal cual.
+MATERIAL_EN = {
+    "baño de oro 18k": "18k gold plating",
+    "acero inoxidable": "Stainless steel",
+    "gold filled": "Gold filled",
+    "baño de rodio": "Rhodium plating",
+    "hilo": "Woven thread",
+    "piedras": "Stones",
+    "plata 925": "925 silver",
+    "plata 925 con un baño de oro de 18k": "925 silver with 18k gold plating",
+}
+
+# (patrón sobre nombre+descripción en inglés, color EN, color ES), en orden; Google admite hasta 3 con "/".
+COLORS = [
+    (r"\bblack\b|\bonyx\b|\bhematite\b", "Black", "Negro"), (r"\bred\b", "Red", "Rojo"), (r"\bgreen\b|\bemerald\b|\bmalachite\b", "Green", "Verde"),
+    (r"\bblue\b|\bturquoise\b", "Blue", "Azul"), (r"\bbrown\b", "Brown", "Marrón"), (r"\bpink\b", "Pink", "Rosa"),
+    (r"\bpurple\b|\bamethyst\b", "Purple", "Morado"), (r"\bwhite\b|\bpearls?\b", "White", "Blanco"),
+]
+
+
+def clean(s, limit=None):
+    s = re.sub(r"[\x00-\x1f]+", " ", re.sub(r"\s+", " ", str(s or ""))).strip()
+    if limit and len(s) > limit:
+        s = s[:limit].rsplit(" ", 1)[0].rstrip(" ,;:-–—")
+    return s
+
+
+def colors(p, lang):
+    name = clean(p.get("name_en")).lower()
+    text = name + " " + clean(p.get("description_en")).lower()
+    mat = str(p.get("material") or "").lower()
+    out = []
+    if re.search(r"\bgold(en)?\b", text) or "oro" in mat or "gold" in mat:
+        out.append(("Gold", "Dorado"))
+    elif "rodio" in mat or mat == "plata 925" or re.search(r"\bsilver\b", text):
+        out.append(("Silver", "Plateado"))
+    # Los otros colores solo desde el NOMBRE: la descripción puede hablar de otras piezas ("combínala con…").
+    named = [(en, es) for rx, en, es in COLORS if re.search(rx, name)]
+    out = named + out if mat in ("hilo", "piedras") else out + named  # en cuerda/piedras manda el color del nombre
+    return "/".join(c[1 if lang == "es" else 0] for c in out[:3])
+
+
 def build_product_entry(p, lang, store_path, shipping_details, reviews_by_product, surcharges, shipping_cfg=None):
     name = " ".join(str((p.get("name_en") if (lang == "en" and p.get("name_en")) else p.get("name")) or "").split())
     desc = p.get("description_en") if (lang == "en" and p.get("description_en")) else p.get("description")
@@ -435,7 +478,11 @@ def build_product_entry(p, lang, store_path, shipping_details, reviews_by_produc
     if images:
         entry["image"] = images
     if p.get("material"):
-        entry["material"] = p["material"]
+        mat = str(p["material"]).strip()
+        entry["material"] = MATERIAL_EN.get(mat.lower(), mat) if lang == "en" else mat
+    color = colors(p, lang)  # solo si el texto o el material lo dicen
+    if color:
+        entry["color"] = color
     review_fields = build_review_fields(p.get("id"), reviews_by_product)
     if review_fields:
         entry.update(review_fields)

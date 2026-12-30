@@ -457,8 +457,8 @@ def accordions_html(p, cfg, lang, wa_number="17867375336"):
                     "Pieza personalizable: se elabora a mano en 5 a 10 días hábiles desde que confirmas tu diseño por WhatsApp, y luego se despacha.")
         else:
             lead = "In-stock piece: ships in 1 to 3 business days." if en else "Pieza en stock: sale en 1 a 3 días hábiles."
-        tail = (f"Delivery: US {us} business days (USPS), Ecuador {ec} business days (Servientrega). Other countries: we quote shipping on WhatsApp." if en else
-                f"Entrega: Ecuador {ec} días hábiles (Servientrega), EE.UU. {us} días hábiles (USPS). Otros países: te cotizamos el envío por WhatsApp.")
+        tail = (f"Delivery: US {us} business days (USPS), Ecuador {ec} business days (Servientrega). Other countries: the cost is calculated at checkout, based on the destination." if en else
+                f"Entrega: Ecuador {ec} días hábiles (Servientrega), EE.UU. {us} días hábiles (USPS). Otros países: el costo se calcula al comprar, según el destino.")
         ship.append(f"<p>{lead} {tail}</p>")
         ship.append("<p>Returns: if your piece arrives with a manufacturing defect, message us within 48 hours of delivery and we'll repair or replace it. "
                     "We don't accept returns or exchanges for change of mind, taste or size.</p>" if en else

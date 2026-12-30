@@ -61,7 +61,7 @@ from generate_product_schema import (  # noqa: E402
     slugify,
 )
 from generate_noscript_catalog import CATEGORY_LABELS  # noqa: E402
-from generate_product_schema import apply_sold_out, fetch_sold_out  # noqa: E402
+from generate_product_schema import MATERIAL_EN, apply_sold_out, fetch_sold_out  # noqa: E402
 from store_prerender import (  # noqa: E402
     SIZES_PDP,
     accordions_html,
@@ -202,26 +202,12 @@ UI = {
     "es": {"home": "Inicio", "store": "Tienda", "crumbs": "Ruta de navegación", "material": "Material", "code": "Código",
            "in_stock": "Disponible", "out": "Agotado", "view": "Ver detalles y comprar",
            "more": "Ver más {cat}", "perso": "Se puede personalizar con nombre, inicial o fecha: escríbenos por WhatsApp y te damos el precio final. Listo en 5 a 10 días hábiles.",
-           "ship": "Envío a Ecuador y Estados Unidos. Gratis en compras desde $90."},
+           "ship": "Envío a Ecuador, Estados Unidos y otros países. Gratis en Ecuador y EE.UU. desde $90."},
     "en": {"home": "Home", "store": "Store", "crumbs": "Breadcrumb", "material": "Material", "code": "Code",
            "in_stock": "In stock", "out": "Sold out", "view": "View details and buy",
            "more": "See more {cat}", "perso": "Can be personalized with a name, initial or date: message us on WhatsApp for the final price. Ready in 5 to 10 business days.",
-           "ship": "Ships to Ecuador and the United States. Free on orders over $90."},
+           "ship": "Ships to the United States, Ecuador and other countries. Free in the US and Ecuador from $90."},
 }
-
-# Material viene en español desde el panel; en las páginas /en/ se traduce con este
-# mapa (clave en minúsculas). Un material que no esté acá se muestra tal cual.
-MATERIAL_EN = {
-    "baño de oro 18k": "18k gold plating",
-    "acero inoxidable": "Stainless steel",
-    "gold filled": "Gold filled",
-    "baño de rodio": "Rhodium plating",
-    "hilo": "Woven thread",
-    "piedras": "Stones",
-    "plata 925": "925 silver",
-    "plata 925 con un baño de oro de 18k": "925 silver with 18k gold plating",
-}
-
 
 TITLE_MAX = 70  # Bing marca "Title too long" por encima de 70 caracteres
 

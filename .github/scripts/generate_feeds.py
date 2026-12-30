@@ -23,7 +23,7 @@ import re
 import sys
 from xml.sax.saxutils import escape
 
-from generate_product_schema import BASE_URL, PRODUCTS_JSON, ROOT, TARGETS
+from generate_product_schema import BASE_URL, PRODUCTS_JSON, ROOT, TARGETS, clean, colors
 
 OUT = ROOT / "feeds"
 IMAGES = ROOT / "ui_kits" / "store" / "images"
@@ -42,34 +42,6 @@ MAT_EN = {
     "baño de rodio": "Rhodium plated", "plata 925": "925 sterling silver", "hilo": "Woven cord", "piedras": "Stone beads",
     "plata 925 con un baño de oro de 18k": "18k gold plated 925 sterling silver",
 }
-# (patrón sobre nombre+descripción en inglés, color EN, color ES), en orden; Google admite hasta 3 con "/".
-COLORS = [
-    (r"\bblack\b|\bonyx\b|\bhematite\b", "Black", "Negro"), (r"\bred\b", "Red", "Rojo"), (r"\bgreen\b|\bemerald\b|\bmalachite\b", "Green", "Verde"),
-    (r"\bblue\b|\bturquoise\b", "Blue", "Azul"), (r"\bbrown\b", "Brown", "Marrón"), (r"\bpink\b", "Pink", "Rosa"),
-    (r"\bpurple\b|\bamethyst\b", "Purple", "Morado"), (r"\bwhite\b|\bpearls?\b", "White", "Blanco"),
-]
-
-
-def clean(s, limit=None):
-    s = re.sub(r"[\x00-\x1f]+", " ", re.sub(r"\s+", " ", str(s or ""))).strip()
-    if limit and len(s) > limit:
-        s = s[:limit].rsplit(" ", 1)[0].rstrip(" ,;:-–—")
-    return s
-
-
-def colors(p, lang):
-    name = clean(p.get("name_en")).lower()
-    text = name + " " + clean(p.get("description_en")).lower()
-    mat = str(p.get("material") or "").lower()
-    out = []
-    if re.search(r"\bgold(en)?\b", text) or "oro" in mat or "gold" in mat:
-        out.append(("Gold", "Dorado"))
-    elif "rodio" in mat or mat == "plata 925" or re.search(r"\bsilver\b", text):
-        out.append(("Silver", "Plateado"))
-    # Los otros colores solo desde el NOMBRE: la descripción puede hablar de otras piezas ("combínala con…").
-    named = [(en, es) for rx, en, es in COLORS if re.search(rx, name)]
-    out = named + out if mat in ("hilo", "piedras") else out + named  # en cuerda/piedras manda el color del nombre
-    return "/".join(c[1 if lang == "es" else 0] for c in out[:3])
 
 
 def jpg(url):

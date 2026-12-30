@@ -2025,6 +2025,15 @@ function _renderModalRating(p, avg, count) {
   });
 })();
 const _MAT_EN = { 'baño de oro 18k': '18k gold plated', 'acero inoxidable': 'Stainless steel', 'plata 925': '925 silver', 'gold filled': 'Gold filled', 'baño de rodio': 'Rhodium plated', 'hilo': 'Woven thread', 'piedras': 'Stones', 'plata 925 con un baño de oro de 18k': '925 silver with 18k gold plating' };
+// El color lo calcula CI (colors() en generate_product_schema.py) y viene en el JSON-LD de la página.
+// Se lee al cargar, antes de que el modal reescriba ese bloque, y se conserva solo para esa pieza.
+const _LD_COLOR = (() => {
+  try {
+    const old = (JSON.parse(document.getElementById('ld-product').textContent)['@graph'] || []).find(x => x['@type'] === 'Product');
+    return old && old.color ? { sku: String(old.sku), color: old.color } : null;
+  } catch (_) { return null; }
+})();
+function _ldKeptColor(p) { return _LD_COLOR && _LD_COLOR.sku === String(p.id) ? { color: _LD_COLOR.color } : {}; }
 function _matLabel(m) { const s = String(m || '').trim(); return __LANG === 'en' ? (_MAT_EN[s.toLowerCase()] || s) : s; }
 function _pageUrl(file) { return (__LANG === 'en' ? '/en/' : '/') + file; }
 // Textos opcionales del panel (config.texts / texts_en): pdpShipping, pdpCare, pdpSize. Si no
@@ -2044,8 +2053,8 @@ function _accShipHtml(p) {
     parts.push('<p>' + (p && p.personalized
       ? (en ? 'Personalized piece: handmade in 5 to 10 business days after you confirm your design on WhatsApp, then shipped.' : 'Pieza personalizable: se elabora a mano en 5 a 10 días hábiles desde que confirmas tu diseño por WhatsApp, y luego se despacha.')
       : (en ? 'In-stock piece: ships in 1 to 3 business days.' : 'Pieza en stock: sale en 1 a 3 días hábiles.')) + ' ' +
-      (en ? 'Delivery: US ' + us + ' business days (USPS), Ecuador ' + ec + ' business days (Servientrega). Other countries: we quote shipping on WhatsApp.'
-          : 'Entrega: Ecuador ' + ec + ' días hábiles (Servientrega), EE.UU. ' + us + ' días hábiles (USPS). Otros países: te cotizamos el envío por WhatsApp.') + '</p>');
+      (en ? 'Delivery: US ' + us + ' business days (USPS), Ecuador ' + ec + ' business days (Servientrega). Other countries: the cost is calculated at checkout, based on the destination.'
+          : 'Entrega: Ecuador ' + ec + ' días hábiles (Servientrega), EE.UU. ' + us + ' días hábiles (USPS). Otros países: el costo se calcula al comprar, según el destino.') + '</p>');
     parts.push(en
       ? '<p>Returns: if your piece arrives with a manufacturing defect, message us within 48 hours of delivery and we\'ll repair or replace it. We don\'t accept returns or exchanges for change of mind, taste or size.</p>'
       : '<p>Devoluciones: si tu pieza llega con un defecto de fábrica, escríbenos dentro de las 48 horas desde la entrega y la reparamos o reemplazamos. No aceptamos cambios por gusto, talla o cambio de opinión.</p>');
@@ -4535,7 +4544,8 @@ function _injectProductSchema(p) {
     ]},
     { '@type': 'Product', name, description: desc || name,
       ...(imgs.length ? { image: [...new Set([p.imageUrl, ...imgs].filter(Boolean))] } : {}), // principal primero, como product_images() de CI
-      ...(p.material ? { material: p.material } : {}),
+      ...(p.material ? { material: _matLabel(p.material) } : {}),
+      ..._ldKeptColor(p),
       sku: String(p.id),
       brand: { '@type': 'Brand', name: 'CACUSA by Taitus' },
       offers: { '@type': 'Offer', priceCurrency: 'USD', price: String(p.price),

@@ -101,8 +101,8 @@ MATERIAL_LABELS = {
         "short_en": "woven thread",
     },
     "Acero inoxidable": {
-        "detail_es": "Acero inoxidable hipoalergénico",
-        "detail_en": "Hypoallergenic stainless steel",
+        "detail_es": "Acero inoxidable (el más resistente para el uso diario)",
+        "detail_en": "Stainless steel (the most durable for everyday wear)",
         "brand_es": "acero inoxidable",
         "brand_en": "stainless steel",
         "short_es": "acero inoxidable",

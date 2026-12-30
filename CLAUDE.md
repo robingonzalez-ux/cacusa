@@ -247,6 +247,9 @@ Dos patrones conviven en el sitio:
   nuevo agregado desde el admin con emoji de color debe limpiarse con este
   criterio la próxima vez que se audite el catálogo (no hay validación
   automática que lo bloquee hoy).
+- **Nada de "hipoalergénico" como garantía** (30 dic): ni en productos ni en la tienda. Lo que sí
+  se dice: para piel sensible, acero inoxidable o plata 925 suelen ser la mejor opción; con alergia
+  al níquel, consultar antes. `description` va en español y `description_en` en inglés.
 - **Personalización**: 5–10 días hábiles. El precio de personalizar NO está
   incluido de antemano — el cliente escribe por WhatsApp qué quiere y cómo,
   y ahí se le da el precio final.
