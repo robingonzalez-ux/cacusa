@@ -8,7 +8,7 @@
  *   PASS_TITA        (secret)  contraseña de tita.jaramillo
  *   PASS_ROBIN       (secret)  contraseña de robin.gonzalez
  *   SESSION_SECRET   (secret)  cadena aleatoria larga para firmar sesiones
- *   NTFY_TOPIC       (secret)  nombre del canal ntfy, ej: cacusa-pedidos-k4r9mx
+ *   NTFY_TOPIC       (secret)  nombre del canal ntfy, largo y al azar (quien lo sepa puede leer los avisos)
  *   ORDER_INGEST_KEY (secret)  clave compartida con OTROS Workers de confianza (hoy:
  *                              cacusa-square y cacusa-lovers-webhook) para probarle a este
  *                              Worker que la llamada viene de un evento ya confirmado del
@@ -754,6 +754,25 @@ async function notifyNgrokSyncFailure(err, env) {
   }).catch(() => {});
 }
 
+// Última barrera antes de publicar: el panel ya valida, pero un error (o una pestaña vieja) no puede
+// dejar la tienda vacía, con piezas sin precio o con ids repetidos. null = se puede publicar.
+function catalogProblem(data, curText) {
+  const list = data && !Array.isArray(data) && Array.isArray(data.products) ? data.products : null;
+  if (!list || !list.length) return 'El catálogo llegó vacío: no se publicó nada. Recarga el panel y vuelve a intentar.';
+  const seen = new Set();
+  for (const p of list) {
+    if (!p || typeof p !== 'object' || p.id == null || p.id === '') return 'Hay una pieza sin identificador: no se publicó nada. Recarga el panel.';
+    const label = String(p.name || p.sku || p.id).slice(0, 60), id = String(p.id);
+    if (seen.has(id)) return `La pieza "${label}" está repetida: no se publicó nada. Recarga el panel.`;
+    seen.add(id);
+    if (typeof p.name !== 'string' || !p.name.trim()) return `Falta el nombre de la pieza ${String(p.sku || id).slice(0, 40)}.`;
+    if (p.available !== false && !(Number(p.price) > 0 && Number(p.price) <= 100000)) return `"${label}" no tiene un precio válido. Corrígelo y vuelve a publicar.`;
+  }
+  let before = 0;
+  try { const c = JSON.parse(curText || 'null'); before = c && Array.isArray(c.products) ? c.products.length : 0; } catch (_) {}
+  if (before >= 10 && list.length < before / 2) return `Se borrarían ${before - list.length} de ${before} piezas de una vez: no se publicó nada. Si es a propósito, bórralas en tandas más pequeñas.`;
+  return null;
+}
 async function handleSave(body, env, origin, session, ctx) {
   const { path, content, message } = body;
   if (path !== PRODUCTS_PATH && path !== ORDERS_PATH) return err('Ruta no permitida', 403, origin);
@@ -762,8 +781,9 @@ async function handleSave(body, env, origin, session, ctx) {
   // subirlo a GitHub — un catálogo corrupto rompía la tienda entera hasta que alguien
   // lo notara y lo arreglara a mano. Solo aplica a PRODUCTS_PATH (el editor de
   // pedidos legado ya es no-op, ver abajo).
+  let parsed = null;
   if (path === PRODUCTS_PATH) {
-    try { JSON.parse(content); } catch (e) { return err('JSON inválido: ' + e.message, 400, origin); }
+    try { parsed = JSON.parse(content); } catch (e) { return err('JSON inválido: ' + e.message, 400, origin); }
   }
 
   // Pedidos: ya no se guardan acá. Antes esto sobreescribía TODO el blob de pedidos con
@@ -802,6 +822,8 @@ async function handleSave(body, env, origin, session, ctx) {
     sha: latest ? latest.sha : null, products: latest ? latest.text : null,
   }, 409, origin);
   if (baseSha && cur && cur.sha !== baseSha) return conflict(cur);
+  const problem = catalogProblem(parsed, cur && cur.text);
+  if (problem) return err(problem, 422, origin);
   let res;
   try {
     res = await ghPut(path, b64encode(outContent), baseSha || (cur ? cur.sha : null), message || `[admin] ${session.user}`, env);
@@ -9629,6 +9651,17 @@ async function uspsHmacB64(secret, data) {
   let bin = ''; for (const b of sig) bin += String.fromCharCode(b);
   return btoa(bin);
 }
+// Ruta pública: una llamada inválida (cuerpo malo o firma mala) nunca escribe en KV por su cuenta — el
+// plan tiene 1.000 escrituras al día para todo. Se anotan como mucho 6 por hora, y un isolate no vuelve
+// a preguntar durante 60 s. El contador del panel queda como aviso, no como total exacto.
+let _uspsSubBadAt = 0;
+async function uspsSubBad(env, kind) {
+  const now = Date.now();
+  if (now - _uspsSubBadAt < 60000) return;
+  _uspsSubBadAt = now;
+  if (!env.GIFT_CARD_LEDGER || !(await rateLimit(env, 'uspssubbad', 'all', 6, 3600))) return;
+  await uspsSubStatsBump(env, { [kind]: 1, lastBadAt: new Date().toISOString() });
+}
 async function uspsSubStatsBump(env, patch) {
   if (!env.CACUSA_KV) return;
   try {
@@ -9788,24 +9821,24 @@ async function handleUspsTrackingWebhook(request, env, ctx) {
   const later = (p) => { const q = Promise.resolve(p).catch(e => console.error('webhook USPS:', e && e.message)); if (ctx && ctx.waitUntil) ctx.waitUntil(q); return q; };
   try {
     if (!env.CACUSA_KV) return done();
-    if (Number(request.headers.get('content-length') || 0) > 262144) { later(uspsSubStatsBump(env, { malformed: 1, lastBadAt: new Date().toISOString() })); return done(); }
+    if (Number(request.headers.get('content-length') || 0) > 262144) { later(uspsSubBad(env, 'malformed')); return done(); }
     const text = (await request.text()).slice(0, 262144);
     let n = null;
     try { n = JSON.parse(text); } catch (_) {}
     if (!n || typeof n !== 'object' || typeof n.payload !== 'string' || typeof n.timestamp !== 'string') {
-      later(uspsSubStatsBump(env, { malformed: 1, lastBadAt: new Date().toISOString() })); return done();
+      later(uspsSubBad(env, 'malformed')); return done();
     }
     const got = String(request.headers.get('X-HMAC') || request.headers.get('hmac-header') || '').trim();
     const secret = await uspsSubSecret(env, false);
     const expected = secret ? await uspsHmacB64(secret, n.timestamp + n.payload) : '';
     if (!secret || !got || !safeEqual(got, expected)) {
-      later(uspsSubStatsBump(env, { badHmac: 1, lastBadAt: new Date().toISOString() })); return done();
+      later(uspsSubBad(env, 'badHmac')); return done();
     }
     let p = null;
     try { p = JSON.parse(n.payload); } catch (_) {}
     const tn = uspsTnClean(p && p.trackingNumber);
     if (!p || typeof p !== 'object' || !/^[A-Z0-9]{10,40}$/.test(tn)) {
-      later(uspsSubStatsBump(env, { malformed: 1, lastBadAt: new Date().toISOString() })); return done();
+      later(uspsSubBad(env, 'malformed')); return done();
     }
     const delivered = uspsSubEventDelivered(p);
     later((async () => {
@@ -10008,8 +10041,6 @@ function sessionKey(user, jti) { return `sess:${user}:${jti}`; }
 // sus 12h naturales sin también invalidar TODAS las sesiones de ese usuario (quitándolo
 // de VALID_USERS). Cada login ahora genera un `jti` random y lo registra en KV
 // (`sess:<user>:<jti>`, TTL igual a la sesión) — revocar es borrar esa key sola.
-// Tokens firmados ANTES de este cambio no tienen `jti`: verifyToken() los sigue
-// aceptando igual (no hay sesión activa que revocar para ellos) hasta que expiren solos.
 async function createSession(user, env) {
   const exp = Date.now() + SESSION_HOURS * 3600 * 1000;
   const jti = b64url(crypto.getRandomValues(new Uint8Array(16)));
@@ -10034,9 +10065,10 @@ async function verifyToken(token, env) {
   if (!VALID_USERS.has(payload.user)) return null;
   // F21-c: si el token tiene jti, su sesión debe seguir registrada en KV — si no está
   // (revocada a mano vía /logout-all, o el binding no existía al momento del login), el
-  // token deja de servir aunque la firma/expiración sigan siendo válidas. Sin jti (tokens
-  // viejos, o KV no disponible al firmar) no hay nada que chequear — se acepta como antes.
-  if (payload.jti && env.CACUSA_KV) {
+  // token deja de servir aunque la firma/expiración sigan siendo válidas. Desde el 30 dic un token
+  // sin jti no vale: las sesiones duran horas y ya no queda ninguna de las viejas.
+  if (typeof payload.jti !== 'string' || !payload.jti) return null;
+  if (env.CACUSA_KV) {
     const active = await env.CACUSA_KV.get(sessionKey(payload.user, payload.jti));
     if (!active) return null;
   }

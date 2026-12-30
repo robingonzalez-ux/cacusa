@@ -1712,9 +1712,10 @@ async function verifyToken(token, env) {
   // registrada en `sess:<user>:<jti>`. Requiere el binding CACUSA_KV en este Worker —
   // ANTES no lo tenía (nunca lo necesitó), hace falta agregarlo a mano en Cloudflare
   // (Settings → Bindings → Add → KV Namespace → nombre CACUSA_KV → mismo namespace que
-  // ya usan cacusa-admin/cacusa-square). Sin el binding, o en tokens viejos sin jti, esto
-  // no bloquea nada (mismo criterio que la copia de admin-worker.js).
-  if (payload.jti && env.CACUSA_KV) {
+  // ya usan cacusa-admin/cacusa-square). Sin el binding esto no bloquea.
+  // 30 dic: un token sin jti ya no vale (misma copia que admin-worker.js).
+  if (typeof payload.jti !== 'string' || !payload.jti) return null;
+  if (env.CACUSA_KV) {
     const active = await env.CACUSA_KV.get(`sess:${payload.user}:${payload.jti}`);
     if (!active) return null;
   }
