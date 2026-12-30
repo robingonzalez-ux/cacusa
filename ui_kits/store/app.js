@@ -3143,8 +3143,8 @@ function renderCheckoutSummary() {
     const showIntl = !!(_ship.intl && !_ship.quote && !_ship.loading);
     shipIntl.hidden = !showIntl;
     shipIntl.textContent = showIntl ? _intlNoteText(_ship.service, _ship.days) + ' ' + (_en
-      ? 'Free shipping from $' + SHIPPING.freeThreshold.toFixed(0) + ' applies to the U.S. only.'
-      : 'El envío gratis desde $' + SHIPPING.freeThreshold.toFixed(0) + ' aplica solo en EE.UU.') + (_cpIsFreeShip() ? (_en ? ' The free shipping code does not apply to international orders.' : ' El código de envío gratis no aplica a envíos internacionales.') : '') : '';
+      ? 'Free shipping from $' + SHIPPING.freeThreshold.toFixed(0) + ' applies to the U.S. and Ecuador only.'
+      : 'El envío gratis desde $' + SHIPPING.freeThreshold.toFixed(0) + ' aplica solo en EE.UU. y Ecuador.') + (_cpIsFreeShip() ? (_en ? ' The free shipping code does not apply to international orders.' : ' El código de envío gratis no aplica a envíos internacionales.') : '') : '';
   }
   _usDaysRender();
   _syncIntlMode();

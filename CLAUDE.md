@@ -253,7 +253,7 @@ Dos patrones conviven en el sitio:
 - **Personalización**: 5–10 días hábiles. El precio de personalizar NO está
   incluido de antemano — el cliente escribe por WhatsApp qué quiere y cómo,
   y ahí se le da el precio final.
-- **Envío gratis**: desde $90 (solo EE.UU.; Ecuador, tarifa fija).
+- **Envío gratis**: desde $90 en EE.UU. y Ecuador (debajo, tarifa fija de $10); otros países, nunca.
 - **Envío internacional (7 dic)**: fuera de EE.UU./Ecuador el checkout muestra el precio
   ESTIMADO de USPS (International Prices v3, `/pub/intl-ship-quote` en `cacusa-admin`) y se paga
   con tarjeta; `cacusa-square` lo recalcula con `/internal/intl-ship-quote` (nunca el del
