@@ -1005,9 +1005,11 @@ async function priceCart(body, env) {
   if (!items || !Array.isArray(items) || items.length === 0) {
     return { error: 'El carrito está vacío', status: 400 };
   }
-  if (items.length > 50) {
-    return { error: 'El carrito tiene demasiados productos', status: 400 };
-  }
+  // 31 dic: `items` trae una entrada por UNIDAD. Hasta 100 unidades por pieza (decisión de Robin;
+  // mismo número que MAX_QTY en la tienda y ORDER_MAX_QTY_PER_LINE en cacusa-admin), 200 en total
+  // y 50 líneas distintas (cacusa-admin guarda 50 por pedido: una más se perdería en silencio).
+  const cartErr = cartSizeError(items, customer?.idioma);
+  if (cartErr) return { error: cartErr, status: 400 };
   // Auditoría (20 sep, F14): antes se podía generar un Payment Link con `customer`
   // vacío/sin país — sin ningún dato para calcular impuesto de forma coherente ni
   // para coordinar la entrega. `state`/`zip` solo hacen falta fuera de Ecuador (son
@@ -1222,6 +1224,29 @@ function newOrderNum() {
     + String(1000 + Math.floor(Math.random() * 9000));
 }
 
+// 31 dic: el pedido guarda una línea por pieza con su cantidad (igual que Zelle/WhatsApp), no una
+// por unidad: cacusa-admin conserva como mucho 50 líneas y las demás se perderían sin aviso.
+function unitKey(i) { return JSON.stringify([!!i.isCombo, String(i.id), i.personalization || '']); }
+function groupUnits(items) {
+  const by = new Map();
+  for (const i of items) {
+    const k = unitKey(i), g = by.get(k);
+    if (g) g.qty++;
+    else by.set(k, { id: i.id, name: i.name, price: i.price, qty: 1, personalization: i.personalization || undefined });
+  }
+  return [...by.values()];
+}
+const CART_MAX_QTY_PER_LINE = 100, CART_MAX_UNITS = 200, CART_MAX_LINES = 50;
+function cartSizeError(items, idioma) {
+  const en = idioma === 'en';
+  if (items.length > CART_MAX_UNITS) return en ? `Card orders can have up to ${CART_MAX_UNITS} units. For a larger order, message us on WhatsApp.` : `Con tarjeta puedes comprar hasta ${CART_MAX_UNITS} unidades. Para un pedido más grande, escríbenos por WhatsApp.`;
+  const by = new Map();
+  for (const i of items) { if (!i || typeof i !== 'object') return en ? 'Invalid cart' : 'Carrito inválido'; const k = unitKey(i); by.set(k, (by.get(k) || 0) + 1); }
+  if (by.size > CART_MAX_LINES) return en ? 'The cart has too many different pieces' : 'El carrito tiene demasiadas piezas distintas';
+  for (const n of by.values()) if (n > CART_MAX_QTY_PER_LINE) return en ? `Up to ${CART_MAX_QTY_PER_LINE} units per piece` : `Máximo ${CART_MAX_QTY_PER_LINE} unidades por pieza`;
+  return '';
+}
+
 // Registro pendiente (`pending_order:<referenceId>`) — misma forma para el link de pago y
 // para /pay/token, así finalizePaidOrder()/el webhook lo procesan igual.
 function buildPendingOrder(ctx, o) {
@@ -1255,10 +1280,7 @@ function buildPendingOrder(ctx, o) {
         idioma:    customer?.idioma === 'en' ? 'en' : 'es',
         notas:     customer?.notes || '',
       },
-      productos: ctx.validatedItems.map(i => ({
-        id: i.id, name: i.name, price: i.price,
-        personalization: i.personalization || undefined,
-      })),
+      productos: groupUnits(ctx.validatedItems),
       // Auditoría (20 sep, F10): antes solo se mandaba `total` — el admin quedaba con
       // subtotal/envío/impuesto en 0 para TODO pedido pagado con tarjeta.
       subtotal: +(ctx.itemsCents / 100).toFixed(2),

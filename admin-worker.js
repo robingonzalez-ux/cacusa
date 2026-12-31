@@ -1446,7 +1446,7 @@ function isPromoActive(prod) {
 // parsea como Infinity — sigue siendo `typeof 'number'`). Un carrito así guardaba un
 // pedido con total/subtotal en 0 pese a tener un producto real de precio > 0.
 const ORDER_MAX_LINES = 50;
-const ORDER_MAX_QTY_PER_LINE = 20;
+const ORDER_MAX_QTY_PER_LINE = 100; // decisión de Robin (31 dic, antes 20). Mismo número: MAX_QTY en la tienda.
 
 // 30 nov: `zelle` = el pedido se paga por Zelle/transferencia → cada línea guarda el precio
 // BASE (lo que la clienta ve y paga, sin recargo), como hace la tienda; antes se guardaba el
@@ -8498,7 +8498,7 @@ const ADMIN_WORKER_PUBLIC_URL = 'https://cacusa-admin.facturacioncacusa.workers.
 function acartKey(email) { return 'acart:' + String(email || '').toLowerCase().trim(); }
 
 // Valida los items del carrito pendiente: solo id + cantidad, ids con formato de catálogo,
-// cantidades 1–10, ids repetidos se suman (tope 10), máx. 20 líneas.
+// cantidades 1–100 (ORDER_MAX_QTY_PER_LINE), ids repetidos se suman con ese tope, máx. 20 líneas.
 function cleanPendingItems(raw) {
   if (!Array.isArray(raw)) return [];
   const byId = new Map();
@@ -8507,8 +8507,8 @@ function cleanPendingItems(raw) {
     const id = (typeof it.id === 'string' || typeof it.id === 'number') ? String(it.id) : '';
     if (!AUTO_ITEM_ID_RE.test(id)) continue;
     const q = Number.isInteger(it.qty) ? it.qty : 1;
-    if (q < 1 || q > 10) continue;
-    byId.set(id, Math.min(10, (byId.get(id) || 0) + q));
+    if (q < 1 || q > ORDER_MAX_QTY_PER_LINE) continue;
+    byId.set(id, Math.min(ORDER_MAX_QTY_PER_LINE, (byId.get(id) || 0) + q));
     if (byId.size >= 20) break;
   }
   return [...byId].map(([id, qty]) => ({ id, qty }));
